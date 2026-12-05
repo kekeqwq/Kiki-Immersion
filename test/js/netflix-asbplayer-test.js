@@ -244,13 +244,15 @@
     await wait(650);
     const nativeSearch = localSearch.search;
     const nativeAudio = localAudio.play;
-    const wordEntry = { term: 'distance', dictId: 'fixture', reading: '', glossary: ['Word definition'], seq: 1 };
-    const phraseEntry = { term: 'keep your distance', dictId: 'fixture', reading: '', glossary: ['Phrase definition'], seq: 2 };
+    const wordEntry = { term: 'distance', dictId: 'fixture', dictTitle: 'Alpha', dictAuthor: 'A', reading: '', glossary: ['Word definition'], seq: 1 };
+    const phraseEntry = { ...wordEntry, term: 'keep your distance', glossary: ['Phrase definition'], seq: 2 };
+    const otherWord = { ...wordEntry, dictId: 'fixture-2', dictTitle: 'Beta', dictAuthor: '' };
+    const otherPhrase = { ...otherWord, term: 'keep your distance', seq: 3 };
     const queries = [];
     localSearch.search = async text => {
       queries.push(text);
       const normalized = text.toLowerCase();
-      return normalized === 'distance' ? [wordEntry] : normalized === 'keep your distance' ? [phraseEntry] : [];
+      return normalized === 'distance' ? [otherWord, wordEntry] : normalized === 'keep your distance' ? [otherPhrase, phraseEntry] : [];
     };
     let playedTerm;
     localAudio.play = term => { playedTerm = term; };
@@ -259,24 +261,28 @@
     await wait();
     check(queries.includes('distance') && STATE.lookupWord === 'distance', 'Phrase-marked word still queries the clicked single word');
     check(card().querySelector('.kiki-card-term').textContent === 'distance', 'Clicked word definition is displayed first');
-    const entries = card().querySelectorAll('.kiki-card-entry');
-    check(entries.length === 2 && entries[1].querySelector('.kiki-card-term').textContent === 'keep your distance', 'Recognized phrase remains available as supplementary result');
-    check(entries[0].querySelector('.kiki-card-ai-switch-btn') && entries[1].querySelector('.kiki-card-ai-switch-btn'), 'Word and phrase each have an independent Ask AI button');
-    const wordGroup = card().querySelector('[data-lookup-kind="word"]');
-    const phraseGroup = card().querySelector('[data-lookup-kind="phrase"]');
+    const groups = () => [...card().querySelectorAll(':scope > .kiki-lookup-group')];
+    const labelOf = section => section.querySelector('.kiki-lookup-group-label').textContent;
+    const [wordGroup, nextWordGroup, phraseGroup] = groups();
+    const [firstPhrase, nextPhrase] = phraseGroup.querySelectorAll('.kiki-lookup-subgroup');
     const wordToggle = wordGroup.querySelector('.kiki-lookup-group-toggle');
     const phraseToggle = phraseGroup.querySelector('.kiki-lookup-group-toggle');
     const wordBody = wordGroup.querySelector('.kiki-lookup-group-content');
     const phraseBody = phraseGroup.querySelector('.kiki-lookup-group-content');
-    check(card().querySelectorAll('.kiki-lookup-group').length === 2 && wordGroup.contains(entries[0]) && phraseGroup.contains(entries[1]), 'Word and phrase results are in two separate sections');
-    check(wordToggle.getAttribute('aria-expanded') === 'true' && phraseToggle.getAttribute('aria-expanded') === 'true', 'Both sections are expanded initially');
+    const wordResult = wordBody.querySelector('.kiki-card-entry');
+    const phraseResult = firstPhrase.querySelector('.kiki-card-entry');
+    check(groups().length === 3 && [wordGroup, nextWordGroup].map(labelOf).join() === 'Alpha,Beta' && phraseGroup.dataset.lookupKind === 'phrase', 'Top-level groups are one per matching dictionary plus the virtual phrase group');
+    check([firstPhrase, nextPhrase].map(labelOf).join() === 'Alpha,Beta' && phraseResult.querySelector('.kiki-card-term').textContent === 'keep your distance', 'Phrase results are grouped by each source dictionary');
+    check(wordResult.querySelector('.kiki-card-ai-switch-btn') && phraseResult.querySelector('.kiki-card-ai-switch-btn'), 'Word and phrase each have an independent Ask AI button');
+    check(wordToggle.getAttribute('aria-expanded') === 'true' && phraseToggle.getAttribute('aria-expanded') === 'true' && !firstPhrase.querySelector('.kiki-lookup-group-content').hidden, 'First dictionary, phrase group, and first phrase dictionary are expanded by default');
+    check(nextWordGroup.querySelector('.kiki-lookup-group-content').hidden && nextPhrase.querySelector('.kiki-lookup-group-content').hidden, 'Later dictionary groups and phrase subgroups start collapsed');
     wordToggle.click();
     check(wordBody.hidden && !phraseBody.hidden && wordToggle.getAttribute('aria-expanded') === 'false', 'Collapsing the word section leaves phrases expanded');
     check(getComputedStyle(wordBody).display === 'none' && getComputedStyle(phraseBody).display !== 'none', 'Collapsed word definitions are removed from popup layout');
-    entries[1].querySelector('.kiki-card-audio-btn').click();
+    phraseResult.querySelector('.kiki-card-audio-btn').click();
     check(playedTerm === 'keep your distance', 'Phrase audio remains usable with words collapsed');
     phraseToggle.click();
-    check(wordBody.hidden && phraseBody.hidden && !!card().querySelector('.kiki-lookup-toolbar .kiki-card-close-btn'), 'Both sections can collapse while toolbar stays accessible');
+    check(wordBody.hidden && phraseBody.hidden && !!card().querySelector('.kiki-lookup-toolbar .kiki-card-close-btn'), 'All groups can collapse while toolbar stays accessible');
     wordToggle.click();
     check(!wordBody.hidden && phraseBody.hidden && wordToggle.getAttribute('aria-controls') === wordBody.id, 'Word section can expand independently with accessible controls');
     phraseToggle.click();
@@ -289,13 +295,34 @@
       check(getComputedStyle(wordToggle).color === expected && getComputedStyle(phraseToggle).color === expected, mode + ': section headers use Catppuccin palette');
     }
     applyTheme(savedTheme);
-    entries[0].querySelector('.kiki-card-ai-switch-btn').click();
+    wordResult.querySelector('.kiki-card-ai-switch-btn').click();
     await wait();
     check(STATE.lookupWord === 'distance' && prompt().includes('distance'), 'Word Ask AI keeps the single-word target');
     closeLookup();
     await wait(650);
     gesture('distance');
     await wait();
+    const getDicts = localDB.getDictionaries;
+    localDB.getDictionaries = async () => [
+      {id: 'fixture', title: 'Alpha', author: 'A', termCount: 100},
+      {id: 'fixture-2', title: 'Beta', termCount: 50}
+    ];
+    await showSettingsModal('dict');
+    const orderRow = key => [...document.querySelectorAll('.kiki-dict-order-row')].find(r => r.dataset.orderKey === key);
+    const phraseRow = () => orderRow('phrases');
+    check(phraseRow() && !phraseRow().querySelector('.kiki-del-dict-btn'), 'Dictionaries settings show a sortable virtual phrase row without a delete action');
+    for (let i = 0; i < 2; i++) {
+      phraseRow().querySelector('[data-delta="-1"]').click();
+      await wait();
+    }
+    const beta = [...document.querySelectorAll('.kiki-dict-order-row')].find(row => row.textContent.includes('Beta'));
+    beta.querySelector('[data-delta="-1"]').click();
+    await wait();
+    check(fixtureSettings.get('kiki.settings.v2.dictionaryGroupOrder').map(row => row.title || row.key).join() === 'phrases,Beta,Alpha', 'Move buttons persist the combined dictionary and phrase order to global GM settings');
+    check(groups()[0].dataset.lookupKind === 'phrase' && groups().slice(1).map(labelOf).join() === 'Beta,Alpha', 'Changing settings also reorders the open lookup card');
+    check([...groups()[0].querySelectorAll('.kiki-lookup-subgroup')].map(labelOf).join() === 'Beta,Alpha' && groups()[2].querySelector('.kiki-lookup-group-content').hidden, 'Phrase subgroups inherit dictionary priority and only the first dictionary opens');
+    localDB.getDictionaries = getDicts;
+    hideSettingsModal();
     card().querySelector('[data-lookup-kind="word"] .kiki-lookup-group-toggle').click();
     card().querySelector('[data-lookup-kind="phrase"] .kiki-card-ai-switch-btn').click();
     await wait();
@@ -305,16 +332,16 @@
     localSearch.search = async text => text.toLowerCase() === 'distance' ? [wordEntry] : [];
     gesture('distance');
     await wait();
-    check(!card().querySelector('.kiki-lookup-group') && !card().querySelector('.kiki-lookup-toolbar'), 'Word-only dictionary results retain the original ungrouped card despite phrase hints');
-    check(!!card().querySelector('.kiki-card-entry .kiki-card-term-row .kiki-card-settings-btn') &&
-      !!card().querySelector('.kiki-card-entry .kiki-card-term-row .kiki-card-close-btn'), 'Ungrouped card keeps settings and close in the original entry header');
+    check(groups().length === 1 && labelOf(groups()[0]) === 'Alpha' && !groups()[0].querySelector('.kiki-lookup-group-content').hidden, 'Word-only lookup shows only the matching dictionary with no empty phrase group');
+    check(!!card().querySelector('.kiki-lookup-toolbar .kiki-card-settings-btn') &&
+      !!card().querySelector('.kiki-lookup-toolbar .kiki-card-close-btn'), 'Single-dictionary card keeps settings and close in the lookup toolbar');
     closeLookup();
     await wait(650);
     localSearch.search = async text => text.toLowerCase() === 'keep your distance' ? [{ ...phraseEntry, term: 'redirected', redirectTo: 'keep your distance' }] : [];
     gesture('distance');
     await wait();
-    check(!card().querySelector('.kiki-lookup-group') && !card().querySelector('.kiki-lookup-toolbar'), 'Phrase-only dictionary results also retain the ungrouped card');
-    check(card().querySelector('.kiki-card-term').textContent === 'redirected', 'Phrase-only redirected definition remains accessible without group chrome');
+    check(groups().length === 1 && groups()[0].dataset.lookupKind === 'phrase' && labelOf(groups()[0].querySelector('.kiki-lookup-subgroup')) === 'Alpha', 'Phrase-only lookup shows the virtual group and its matching source without empty word groups');
+    check(card().querySelector('.kiki-card-term').textContent === 'redirected', 'Phrase query provenance survives redirection to a one-word headword');
     closeLookup();
     await wait(650);
     localSearch.search = async text => ['distance', 'hoof'].includes(text.toLowerCase()) ? [{ ...wordEntry, term: text,

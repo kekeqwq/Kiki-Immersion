@@ -1352,6 +1352,7 @@ class KikiSearchEngine {
                     seq: entry.seq || 0,
                     dictId: entry.dictId,
                     dictTitle: dict.title,
+                    dictAuthor: dict.author,
                     redirectTo: null
                 });
             }
@@ -1368,7 +1369,7 @@ class KikiSearchEngine {
             } else {
                 // Fetch target lemma from IndexedDB
                 redirectPromises.push(
-                    this._resolveRedirect(targetTerm, item, enabledDicts)
+                    this._resolveRedirect(targetTerm, item)
                 );
             }
         }
@@ -1400,7 +1401,7 @@ class KikiSearchEngine {
     /**
      * Resolve redirect target entry
      */
-    async _resolveRedirect(targetTerm, originalItem, enabledDicts) {
+    async _resolveRedirect(targetTerm, originalItem) {
         // Query target in DB
         let targets = await this.db.getTermsByTerm(targetTerm);
         if (targets.length === 0 && targetTerm !== targetTerm.toLowerCase()) {
@@ -1415,7 +1416,6 @@ class KikiSearchEngine {
             }
         }
 
-        const dict = enabledDicts.get(originalItem.dictId);
         const resolvedList = [];
 
         for (const target of targets) {
@@ -1435,7 +1435,8 @@ class KikiSearchEngine {
                 rules: target.rules || originalItem.rules,
                 seq: target.seq || originalItem.seq,
                 dictId: originalItem.dictId,
-                dictTitle: dict ? dict.title : originalItem.dictTitle,
+                dictTitle: originalItem.dictTitle,
+                dictAuthor: originalItem.dictAuthor,
                 redirectTo: target.term
             });
         }

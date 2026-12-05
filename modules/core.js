@@ -1,9 +1,9 @@
 // =============================================================
 // Kiki Immersion - Core Module (State, Config, Styles, Utilities)
-// Version: 2.0.1
+// Version: 2.1.0
 // =============================================================
 
-  window.__kiki_engine_version = "2.0.1";
+  window.__kiki_engine_version = "2.1.0";
 
   let savedPot = "";
   try {
@@ -43,7 +43,7 @@
     capturedLastUrl: window.__kiki_capturedUrl || "",
     capturedBody: window.__kiki_capturedBody || "",
     capturedVideoId: "",
-    engineVersion: "2.0.1"
+    engineVersion: "2.1.0"
   };
 
   // -------------------------------------------------------------

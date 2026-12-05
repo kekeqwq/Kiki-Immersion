@@ -29,7 +29,7 @@ async function openTab(origin, manager = resolveManagerStorage(gm)) {
   const tab = vm.createContext({ window, gm: manager, location: new URL(origin), URL, setTimeout, clearTimeout, AbortController,
     fetch: async (url, init) => { requests.push({ url, init }); return { ok: true }; } });
   const settings = await vm.runInContext(`(async () => {${storageSource}\n${configSource}\n${requestSource}
-    return {prefs, getAiConfig, saveAiConfig, loadSettings, storeSettings, async ping() {
+    return {prefs, getAiConfig, saveAiConfig, loadSettings, storeSettings, dictionaryOrderRows, moveDictionaryGroup, async ping() {
       const cfg = getAiConfig();
       await pingAiConnection({base: cfg.apiBase, key: cfg.apiKey, model: cfg.apiModel});
     }};
@@ -89,5 +89,21 @@ function check(ok, label) { assert.ok(ok, label); console.log('PASS', label); ch
   await reopened.loadSettings();
   check(!reopened.getAiConfig().apiKey && reopened.prefs.theme === 'light', 'Provider reset does not clear other preferences');
   assert.deepEqual(clone(storage.get('kiki.settings.v2.provider')), null);
+  const original = [{id: 'lingq-1', title: 'Alpha', author: 'Editor', revision: '1'},
+    {id: 'lingq-2', title: 'Beta'}];
+  const order = rows => rows.map(r => r.title || r.key).join();
+  check(order(lingq.dictionaryOrderRows(original)) === 'Alpha,Beta,phrases', 'Default dictionaries sort by title, with virtual phrases last');
+  await lingq.moveDictionaryGroup(original, 'phrases', -1);
+  await lingq.moveDictionaryGroup(original, 'phrases', -1);
+  const updated = [{id: 'youtube-a', title: 'ALPHA', author: 'editor', revision: '2'},
+    {id: 'youtube-c', title: 'Gamma'}];
+  const fresh = await openTab('https://www.youtube.com');
+  const rows = fresh.dictionaryOrderRows(updated);
+  check(order(rows) === 'phrases,ALPHA,Beta,Gamma' && rows[1].installed[0].id === 'youtube-a', 'Global position survives a different install ID, casing, and new revision');
+  check(rows[2].installed.length === 0, 'An uninstalled dictionary retains its global position');
+  await fresh.moveDictionaryGroup(updated, rows[3].key, -1);
+  await lingq.loadSettings();
+  check(order(lingq.dictionaryOrderRows(original)) === 'phrases,Alpha,Gamma,Beta', 'Another origin can reorder without discarding dictionaries absent there');
+  check(lingq.prefs.theme === 'light' && !lingq.getAiConfig().apiKey, 'Dictionary ordering writes do not change unrelated preferences');
   console.log(`${checks} global settings regression checks passed.`);
 })().catch(e => { console.error(e); process.exitCode = 1; });

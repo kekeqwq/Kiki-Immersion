@@ -939,13 +939,30 @@
     localAudio.play(results[0]?.term || term, primeReading);
   }
 
+  const dictionaryCards = new WeakMap();
   function renderYomitanDefinitions(card, originalTerm, results) {
+    dictionaryCards.set(card, { originalTerm, results });
     card.textContent = "";
     const isEn = getAiConfig().aiLang === "en";
-    const kindOf = res => res.lookupKind || (/\s/.test(res.term || "") ? "phrase" : "word");
-    // Only real dictionary matches in BOTH categories justify grouped UI.
-    // Nearby words or phrase underline hints alone do not enable it.
-    const grouped = results.some(res => kindOf(res) === "word") && results.some(res => kindOf(res) === "phrase");
+    const isPhrase = res => res.lookupKind ? res.lookupKind === "phrase" : /\s/.test(res.term || "");
+    const rank = new Map(dictionaryOrderRows(results).map((row, index) => [row.key, index]));
+    function groupByDictionary(entries) {
+      const groups = new Map();
+      for (const entry of entries) {
+        const dictionary = dictionaryGroupIdentity(entry);
+        // Keep separate installed copies separate even if they share one global rank.
+        const id = entry.dictId || dictionary.key;
+        if (!groups.has(id)) groups.set(id, { ...dictionary, entries: [] });
+        groups.get(id).entries.push(entry);
+      }
+      return [...groups.values()].sort((a, b) => rank.get(a.key) - rank.get(b.key));
+    }
+    const dictionaries = groupByDictionary(results.filter(res => !isPhrase(res)));
+    const phraseEntries = results.filter(isPhrase);
+    const topGroups = [...dictionaries];
+    if (phraseEntries.length) topGroups.push({ key: PHRASE_GROUP_KEY, entries: phraseEntries });
+    topGroups.sort((a, b) => rank.get(a.key) - rank.get(b.key));
+
     const toolbar = document.createElement("div");
     toolbar.className = "kiki-lookup-toolbar";
     const title = document.createElement("span");
@@ -972,28 +989,24 @@
       e.stopPropagation();
       closeLookup();
     });
-    if (grouped) {
-      toolbar.append(settingsBtn, closeBtn);
-      card.appendChild(toolbar);
-    }
+    toolbar.append(settingsBtn, closeBtn);
+    card.appendChild(toolbar);
 
-    const groupBodies = new Map();
-    for (const kind of grouped ? ["word", "phrase"] : []) {
-      const entries = results.filter(res => kindOf(res) === kind);
-      if (!entries.length) continue;
+    let sectionId = 0;
+    function sectionBody(parent, {key, title, entries}, expanded, nested = false) {
       const section = document.createElement("section");
-      section.className = "kiki-lookup-group";
-      section.dataset.lookupKind = kind;
-      const heading = document.createElement("h3");
+      section.className = "kiki-lookup-group" + (nested ? " kiki-lookup-subgroup" : "");
+      section.dataset.lookupKind = key === PHRASE_GROUP_KEY ? "phrase" : (nested ? "phrase-dictionary" : "word");
+      section.dataset.groupKey = key;
+      const heading = document.createElement(nested ? "h4" : "h3");
       heading.className = "kiki-lookup-group-heading";
       const toggle = document.createElement("button");
       toggle.type = "button";
       toggle.className = "kiki-lookup-group-toggle";
-      const label = kind === "word" ? (isEn ? "Word" : "单词") : (isEn ? "Phrases" : "短语");
-      const terms = [...new Set(entries.map(res => res.term))].join(" · ");
+      const label = key === PHRASE_GROUP_KEY ? (isEn ? "Phrases" : "短语") : title;
       const summary = document.createElement("span");
       summary.className = "kiki-lookup-group-label";
-      summary.textContent = `${label} · ${terms}`;
+      summary.textContent = label;
       const count = document.createElement("span");
       count.className = "kiki-lookup-group-count";
       count.textContent = String(entries.length);
@@ -1002,7 +1015,8 @@
       arrow.setAttribute("aria-hidden", "true");
       const body = document.createElement("div");
       body.className = "kiki-lookup-group-content";
-      body.id = `kiki-lookup-${kind}-content`;
+      body.id = `kiki-lookup-group-${++sectionId}`;
+      body.hidden = !expanded;
       toggle.setAttribute("aria-controls", body.id);
       function updateToggle() {
         toggle.setAttribute("aria-expanded", String(!body.hidden));
@@ -1019,11 +1033,24 @@
       toggle.append(arrow, summary, count);
       heading.appendChild(toggle);
       section.append(heading, body);
-      card.appendChild(section);
-      groupBodies.set(kind, body);
+      parent.appendChild(section);
+      return body;
     }
-    results.forEach((res, idx) => {
-      const groupBody = grouped ? groupBodies.get(kindOf(res)) : card;
+
+    for (const group of topGroups) {
+      const phrase = group.key === PHRASE_GROUP_KEY;
+      const body = sectionBody(card, group, phrase || group === dictionaries[0]);
+      if (phrase) {
+        groupByDictionary(group.entries).forEach((child, i) => {
+          const nested = sectionBody(body, child, i === 0, true);
+          child.entries.forEach(res => renderEntry(nested, res));
+        });
+      } else {
+        group.entries.forEach(res => renderEntry(body, res));
+      }
+    }
+
+    function renderEntry(groupBody, res) {
       const entryDiv = document.createElement("div");
       entryDiv.className = "kiki-card-entry";
       if (groupBody.children.length > 0) {
@@ -1073,11 +1100,6 @@
           explainWithAiInCard(card, res.term || originalTerm, getSentenceContext());
         });
         row.appendChild(aiSwitchBtn);
-      }
-
-      if (!grouped && idx === 0) {
-        settingsBtn.style.marginLeft = "auto";
-        row.append(settingsBtn, closeBtn);
       }
 
       if (res.reading && res.reading !== res.term) {
@@ -1155,7 +1177,7 @@
 
       entryDiv.appendChild(body);
       groupBody.appendChild(entryDiv);
-    });
+    }
   }
 
   window.closeLookup = closeLookup;
@@ -1178,7 +1200,10 @@
     document.querySelectorAll(".kiki-word.kiki-active").forEach((n) => n.classList.remove("kiki-active"));
 
     const card = $("#kiki-yomitan-card");
-    if (card) card.classList.remove("show");
+    if (card) {
+      dictionaryCards.delete(card);
+      card.classList.remove("show");
+    }
 
     const wasPausedByKiki = Boolean(STATE.pausedForLookup);
     STATE.pausedForLookup = false;
@@ -1348,6 +1373,7 @@
     modal.style.setProperty("display", "flex", "important");
     keepHudAlive(15000);
     let activeTab = initialTab;
+    let savingDictionaryOrder = false;
 
     async function renderModal() {
       const dicts = activeTab === "dict" ? await localDB.getDictionaries().catch(() => []) : [];
@@ -1367,23 +1393,36 @@
       let contentHtml = "";
 
       if (activeTab === "dict") {
-        let listHtml = "";
-        if (!dicts || !dicts.length) {
-          listHtml = `<div style="font-size: 13px; color: ${colors.textMuted}; padding: 16px 0; text-align: center;">No dictionaries installed yet in this site's offline storage.</div>`;
-        } else {
-          listHtml = dicts.map(d => `
-            <div style="display: flex; align-items: center; justify-content: space-between; background: ${colors.cardBg}; padding: 10px 14px; border-radius: 10px; border: 1px solid ${colors.cardBorder};">
-              <div style="display: flex; flex-direction: column; gap: 2px;">
-                <span style="font-size: 13px; font-weight: 600; color: ${colors.textPrimary};">${escapeHtml(d.title)}</span>
-                <span style="font-size: 11px; color: ${colors.textMuted};">${(d.termCount || 0).toLocaleString()} entries</span>
+        await readDictionaryGroupOrder().catch(() => {});
+        if (activeTab !== "dict") return;
+        const rows = dictionaryOrderRows(dicts);
+        const isEn = aiCfg.aiLang === "en";
+        const listHtml = rows.map(({ key, title, author, installed }, index) => {
+          const phrase = key === PHRASE_GROUP_KEY;
+          const name = phrase ? (isEn ? "Phrases" : "短语") : title;
+          const direction = (delta, icon, disabled) => {
+            const label = isEn ? `Move ${name} ${delta < 0 ? "up" : "down"}` : `${delta < 0 ? "上移" : "下移"} ${name}`;
+            return `<button type="button" class="kiki-dict-order-button" data-delta="${delta}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" ${disabled ? "disabled" : ""}>${icon}</button>`;
+          };
+          const details = phrase ? (isEn ? "Groups matches by source dictionary" : "按来源词典分组")
+            : installed.length ? installed.length === 1 ? `${(installed[0].termCount || 0).toLocaleString()} entries` : `${installed.length} local copies`
+            : (isEn ? "Not installed on this site" : "此站未安装");
+          return `
+            <div class="kiki-dict-order-row" data-order-key="${escapeHtml(key)}" style="display: flex; align-items: center; flex-wrap: wrap; gap: 6px; background: ${colors.cardBg}; border: 1px solid ${colors.cardBorder}; border-radius: 10px; padding: 8px 10px;">
+              <div style="flex: 1; min-width: 110px; overflow-wrap: anywhere;">
+                <div style="font-size: 13px; font-weight: 600; color: ${colors.textPrimary};">${escapeHtml(name)}${author ? ` <small>(${escapeHtml(author)})</small>` : ""}</div>
+                <div style="font-size: 11px; color: ${colors.textMuted};">${details}</div>
               </div>
-              <button type="button" class="kiki-del-dict-btn" data-id="${escapeHtml(d.id)}" style="background: rgba(239, 68, 68, 0.2); color: ${isLight ? '#DC2626' : '#FCA5A5'}; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer;">Delete</button>
-            </div>
-          `).join("");
-        }
+              <div style="display: flex; flex-wrap: wrap; gap: 4px; align-items: center;">
+                ${direction(-1, "↑", index === 0)}${direction(1, "↓", index === rows.length - 1)}
+                ${(installed || []).map((d, i) => `<button type="button" class="kiki-del-dict-btn" data-id="${escapeHtml(d.id)}" style="border: 1px solid ${colors.cardBorder}; border-radius: 8px; padding: 5px 8px; font-size: 11px; cursor: pointer;">Delete${installed.length > 1 ? " " + (i + 1) : ""}</button>`).join("")}
+              </div>
+            </div>`;
+        }).join("");
 
         contentHtml = `
-          <div style="display: flex; flex-direction: column; gap: 8px; max-height: 220px; overflow-y: auto;">
+          <p style="margin: 0; font-size: 12px; color: ${colors.textSecondary};">${isEn ? "Order is shared across sites. Dictionary files stay local to this site." : "排序跨站共享，词典文件仍保存在本站。"}</p>
+          <div class="kiki-dict-order-list" style="display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto;">
             ${listHtml}
           </div>
 
@@ -1612,6 +1651,34 @@
       }
 
       if (activeTab === "dict") {
+        modal.querySelectorAll(".kiki-dict-order-button").forEach(button => {
+          button.addEventListener("click", async e => {
+            e.stopPropagation();
+            if (savingDictionaryOrder) return;
+            savingDictionaryOrder = true;
+            const key = button.closest(".kiki-dict-order-row").dataset.orderKey;
+            const delta = Number(button.dataset.delta);
+            const scrollTop = modal.querySelector(".kiki-dict-order-list").scrollTop;
+            try {
+              await moveDictionaryGroup(dicts, key, delta);
+              const card = document.getElementById("kiki-yomitan-card");
+              const lookup = card && dictionaryCards.get(card);
+              if (lookup && card.classList.contains("show") && card.querySelector(".kiki-lookup-toolbar")) {
+                renderYomitanDefinitions(card, lookup.originalTerm, lookup.results);
+              }
+              if (activeTab !== "dict" || !modal.classList.contains("show")) return;
+              await renderModal();
+              const list = modal.querySelector(".kiki-dict-order-list");
+              if (!list) return;
+              list.scrollTop = scrollTop;
+              const moved = [...list.children].find(row => row.dataset.orderKey === key);
+              const nextButton = moved?.querySelector(`button[data-delta="${delta}"]:not(:disabled)`) ||
+                moved?.querySelector("button[data-delta]:not(:disabled)");
+              nextButton?.focus();
+            } catch { settingsFailure(); }
+            finally { savingDictionaryOrder = false; }
+          });
+        });
         modal.querySelectorAll(".kiki-del-dict-btn").forEach(btn => {
           const doDel = async (e) => {
             if (e.cancelable) e.preventDefault();

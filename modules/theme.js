@@ -163,6 +163,9 @@
     ${card} .kiki-lookup-group-arrow { color: var(--kiki-mauve) !important; }
     ${card} .kiki-lookup-group-content { padding: 12px 0 2px; }
     ${card} .kiki-lookup-group-content[hidden] { display: none !important; }
+    ${card} .kiki-lookup-subgroup { margin-left: 10px; border-left: 2px solid var(--kiki-border); padding-left: 8px; }
+    ${modal} .kiki-dict-order-button { background: var(--kiki-surface0) !important; color: var(--kiki-text) !important; border: 1px solid var(--kiki-border) !important; min-width: 36px; min-height: 36px; border-radius: 8px; cursor: pointer; }
+    ${modal} .kiki-dict-order-button:disabled { opacity: 0.4; cursor: default; }
     ${card} .kiki-badge { background: var(--kiki-soft) !important; }
     ${card} .kiki-badge-dict { color: var(--kiki-subtext0) !important; }
     ${card} .kiki-badge-redirect { color: var(--kiki-green) !important; }
