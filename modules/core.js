@@ -1,29 +1,23 @@
 // =============================================================
 // Kiki Immersion - Core Module (State, Config, Styles, Utilities)
-// Version: 1.4.5
+// Version: 2.0.0
 // =============================================================
 
-  window.__kiki_engine_version = "1.4.5";
-  window.__kiki_loader_version = window.__kiki_loader_version || localStorage.getItem("kiki_loader_version") || "1.0.5";
-  try {
-    localStorage.setItem("kiki_engine_version", "1.4.5");
-    localStorage.setItem("kiki_cache_version", "1.4.5");
-    localStorage.setItem("kiki_loader_version", window.__kiki_loader_version);
-  } catch (e) {}
+  window.__kiki_engine_version = "2.0.0";
 
   let savedPot = "";
   try {
-    savedPot = window.__kiki_lastPoToken || sessionStorage.getItem("kiki_pot") || "";
+    savedPot = window.__kiki_lastPoToken || sessionStorage.getItem("kiki_v2_pot") || "";
   } catch {}
 
   const isYouTubeDomain = /(?:^|\.)youtube\.com$/.test(location.hostname);
   const STATE = window.STATE = {
     enabled: true,
     isYouTube: isYouTubeDomain,
-    theme: localStorage.getItem("kiki_theme") || "auto",
-    subsVisible: localStorage.getItem("kiki_subs_visible") !== "0",
-    webLookupKey: localStorage.getItem("kiki_web_lookup_key") || "ctrl",
-    studyMode: localStorage.getItem("kiki_study_mode") === "1",
+    theme: prefs.theme || "auto",
+    subsVisible: prefs.subsVisible !== false,
+    webLookupKey: prefs.webLookupKey || "ctrl",
+    studyMode: prefs.studyMode === true,
     cues: [],
     liveCues: [],
     tracks: [],
@@ -49,7 +43,7 @@
     capturedLastUrl: window.__kiki_capturedUrl || "",
     capturedBody: window.__kiki_capturedBody || "",
     capturedVideoId: "",
-    engineVersion: "1.4.5"
+    engineVersion: "2.0.0"
   };
 
   // -------------------------------------------------------------
@@ -88,8 +82,7 @@
   window.isPageDark = isPageDark;
 
   function getResolvedTheme() {
-    const pref = (typeof STATE !== "undefined" && STATE.theme) ||
-                 localStorage.getItem("kiki_theme") || "auto";
+    const pref = STATE.theme;
     if (pref === "dark") return "dark";
     if (pref === "light") return "light";
     // In "auto" mode: follow page environment or system theme
@@ -98,10 +91,7 @@
   window.getResolvedTheme = getResolvedTheme;
 
   function applyTheme(theme) {
-    if (theme) {
-      STATE.theme = theme;
-      try { localStorage.setItem("kiki_theme", theme); } catch {}
-    }
+    if (theme) STATE.theme = theme;
     const resolved = getResolvedTheme();
     try {
       if (document.documentElement) {
@@ -120,12 +110,7 @@
   // Listen to system color scheme changes in real-time (Windows & macOS)
   if (typeof window !== "undefined" && window.matchMedia) {
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onSchemeChange = () => {
-      const pref = (typeof STATE !== "undefined" && STATE.theme) || localStorage.getItem("kiki_theme") || "auto";
-      if (pref === "auto") {
-        applyTheme("auto");
-      }
-    };
+    const onSchemeChange = () => { if (STATE.theme === 'auto') applyTheme(); };
     if (typeof mq.addEventListener === "function") {
       mq.addEventListener("change", onSchemeChange);
     } else if (typeof mq.addListener === "function") {
@@ -135,12 +120,7 @@
 
   // Observe page theme attribute mutations (e.g. YouTube dark/light toggle, LingQ mode switch)
   try {
-    const themeMo = new MutationObserver(() => {
-      const pref = (typeof STATE !== "undefined" && STATE.theme) || localStorage.getItem("kiki_theme") || "auto";
-      if (pref === "auto") {
-        applyTheme("auto");
-      }
-    });
+    const themeMo = new MutationObserver(() => { if (STATE.theme === 'auto') applyTheme(); });
     const attachThemeMo = () => {
       if (document.documentElement) {
         themeMo.observe(document.documentElement, { attributes: true, attributeFilter: ["dark", "data-theme", "class", "style", "data-color-mode"] });
@@ -188,7 +168,7 @@
       const pot = u.searchParams.get("pot");
       if (pot && pot.length > 10) {
         STATE.lastPoToken = pot;
-        try { sessionStorage.setItem("kiki_pot", pot); } catch {}
+        try { sessionStorage.setItem("kiki_v2_pot", pot); } catch {}
       }
     } catch {}
     let urlVid = "";
@@ -1797,29 +1777,33 @@ window.KikiStructuredContent = KikiStructuredContent;
   };
 
   function getAiConfig() {
-    return {
-      apiBase: localStorage.getItem("kiki_ai_base") || AI_DEFAULTS.apiBase,
-      apiKey: localStorage.getItem("kiki_ai_key") || "",
-      apiModel: localStorage.getItem("kiki_ai_model") || AI_DEFAULTS.apiModel,
-      aiLang: localStorage.getItem("kiki_ai_lang") || AI_DEFAULTS.aiLang,
-      aiMode: localStorage.getItem("kiki_ai_mode") || AI_DEFAULTS.aiMode,
-      maxTokens: localStorage.getItem("kiki_ai_max_tokens") || AI_DEFAULTS.maxTokens,
-      promptZh: localStorage.getItem("kiki_ai_prompt_zh") || AI_DEFAULTS.promptZh,
-      promptEn: localStorage.getItem("kiki_ai_prompt_en") || AI_DEFAULTS.promptEn
-    };
+    const { provider, ...settings } = prefs;
+    return Object.fromEntries(Object.entries(AI_DEFAULTS).map(([name, fallback]) => [name,
+      (name === 'apiBase' ? provider?.base : name === 'apiKey' ? provider?.key : settings[name]) || fallback]));
   }
 
-  function saveAiConfig(cfg) {
-    if (cfg.apiBase !== undefined) localStorage.setItem("kiki_ai_base", (cfg.apiBase || "").trim());
-    if (cfg.apiKey !== undefined) localStorage.setItem("kiki_ai_key", (cfg.apiKey || "").trim());
-    if (cfg.apiModel !== undefined) localStorage.setItem("kiki_ai_model", (cfg.apiModel || "").trim());
-    if (cfg.aiLang !== undefined) localStorage.setItem("kiki_ai_lang", cfg.aiLang || "zh");
-    if (cfg.aiMode !== undefined) localStorage.setItem("kiki_ai_mode", cfg.aiMode || "quick");
-    if (cfg.maxTokens !== undefined) localStorage.setItem("kiki_ai_max_tokens", String(cfg.maxTokens || "4096"));
-    if (cfg.promptZh !== undefined) localStorage.setItem("kiki_ai_prompt_zh", cfg.promptZh);
-    if (cfg.promptEn !== undefined) localStorage.setItem("kiki_ai_prompt_en", cfg.promptEn);
-    updateHud();
+  async function saveAiConfig({ apiBase, apiKey, ...patch }) {
+    if (apiBase !== undefined) {
+      const base = normalizeAiBase(apiBase);
+      const key = apiKey?.trim();
+      if (key) patch.provider = { base, key };
+      else if (base !== normalizeAiBase(getAiConfig().apiBase)) {
+        if (getAiConfig().apiKey) throw Error('Re-enter the key when changing the API endpoint.');
+        patch.provider = { base, key: '' };
+      }
+    }
+    await storeSettings(patch);
   }
+
+  async function refreshGlobalSettings() {
+    try { await loadSettings(); } catch { return; }
+    applyTheme(prefs.theme || 'auto');
+    STATE.webLookupKey = prefs.webLookupKey || 'ctrl';
+    STATE.studyMode = prefs.studyMode === true;
+    const visible = prefs.subsVisible !== false;
+    if (visible !== STATE.subsVisible && typeof refreshSubtitleVisibility === 'function') refreshSubtitleVisibility(visible);
+  }
+  window.addEventListener('focus', refreshGlobalSettings);
 
   let activeAiAbort = null;
   function abortActiveAi() {

@@ -23,9 +23,13 @@
 <pre id="results">Running…</pre>
 <script>
   // This fixture runs on a separate local origin, never with the user's API key.
-  localStorage.setItem('kiki_web_lookup_key', 'alt');
-  localStorage.setItem('kiki_ai_key', 'fixture-not-a-real-key');
-  localStorage.setItem('kiki_ai_base', location.origin + '/mock-ai');
+  const fixtureSettings = new Map([
+    ['kiki.settings.v2.webLookupKey', 'alt'],
+    ['kiki.settings.v2.provider', {base: location.origin + '/mock-ai', key:'fixture-not-a-real-key'}]
+  ]);
+  localStorage.setItem('kiki_ai_key', 'legacy-key-must-be-removed');
+  localStorage.setItem('kiki_mod_ai', 'legacy-cache-must-be-removed');
+  localStorage.setItem('host-preference', 'keep');
   window.testRequests = [];
   const nativeFetch = window.fetch;
   window.fetch = async (url, options) => {
@@ -38,7 +42,13 @@
     return nativeFetch(url, options);
   };
 </script>
-<script src="../dist/kiki-immersion.user.js"></script>
+<script src="js/engine.generated.js"></script>
+<script>
+  window.kikiFixtureReady = startKikiEngine({
+    getValue: async (key, fallback) => structuredClone(fixtureSettings.get(key) ?? fallback),
+    setValue: async (key, value) => fixtureSettings.set(key, structuredClone(value))
+  }, () => null);
+</script>
 <script src="js/player-overlay-test.js"></script>
 <script src="js/catppuccin-test.js"></script>
 <script src="js/netflix-asbplayer-test.js"></script>

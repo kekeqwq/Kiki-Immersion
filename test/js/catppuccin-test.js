@@ -33,13 +33,21 @@ window.testKikiCatppuccin = async function(check) {
       check(color('.kiki-ai-context-badge') === rgb(mode === 'light' ? '#eff1f5' : '#24273a'), mode + ': accent badge uses contrasting foreground');
       check(color('#kiki-captions .kiki-word') === rgb(palette.text) && color('#kiki-hud .kiki-hud-btn') === rgb(palette.text), mode + ': subtitles and HUD share palette');
       check(color('#kiki-track-dropdown .active') === rgb(palette.mauve) && color('#kiki-toast') === rgb(palette.text) && color('#kiki-loader-hud') === rgb(palette.text), mode + ': tracks, toast and loader share palette');
-      for (const tab of ['dict', 'ai', 'about']) {
+      for (const tab of ['prefs', 'dict', 'ai', 'about']) {
         await showSettingsModal(tab);
         check(color('#kiki-settings-modal') === rgb(palette.text) && document.querySelector('#kiki-settings-modal .kiki-tab-btn[aria-selected="true"]').dataset.tab === tab, mode + ': ' + tab + ' settings uses palette and active-tab state');
         if (tab === 'ai') {
           check(bg('#kiki-ai-base-input') === rgb(palette.mantle) && color('#kiki-ai-base-input') === rgb(palette.text), mode + ': editable settings fields use mantle/text');
-          document.getElementById('kiki-ai-key-input').value = '';
+          const provider = fixtureSettings.get('kiki.settings.v2.provider');
+          fixtureSettings.delete('kiki.settings.v2.provider');
+          window.dispatchEvent(new Event('focus'));
+          await new Promise(resolve => setTimeout(resolve, 10));
+          applyTheme(mode);
           document.getElementById('kiki-ai-ping-btn').click();
+          fixtureSettings.set('kiki.settings.v2.provider', provider);
+          window.dispatchEvent(new Event('focus'));
+          await new Promise(resolve => setTimeout(resolve, 10));
+          applyTheme(mode);
           check(color('#kiki-ai-ping-result') === rgb(palette.red), mode + ': error feedback uses semantic red');
           document.getElementById('kiki-ai-ping-result').dataset.kikiStatus = 'success';
           check(color('#kiki-ai-ping-result') === rgb(palette.green), mode + ': success feedback uses semantic green');

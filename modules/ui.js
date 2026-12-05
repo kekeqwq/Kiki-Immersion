@@ -266,25 +266,15 @@
       });
 
       bindHudButton(hud.querySelector(".kiki-hud-settings"), () => {
-        showSettingsModal("dict");
+        showSettingsModal("prefs");
       });
 
-      bindHudButton(hud.querySelector(".kiki-hud-sub"), () => {
-        STATE.subsVisible = !(STATE.subsVisible !== false);
-        localStorage.setItem("kiki_subs_visible", STATE.subsVisible ? "1" : "0");
-        const box = $("#kiki-captions");
-        if (box) {
-          if (!STATE.subsVisible) {
-            box.classList.add("kiki-hidden");
-            closeLookup();
-            toast("Subtitles hidden");
-          } else {
-            box.classList.remove("kiki-hidden");
-            if (STATE.idx >= 0) renderCue(STATE.idx);
-            toast("Subtitles enabled");
-          }
-        }
-        updateHud();
+      bindHudButton(hud.querySelector(".kiki-hud-sub"), async () => {
+        const visible = STATE.subsVisible === false;
+        try { await storeSettings({ subsVisible: visible }); }
+        catch { settingsFailure(); return; }
+        refreshSubtitleVisibility(visible);
+        toast(visible ? "Subtitles enabled" : "Subtitles hidden");
       });
 
       bindHudButton(hud.querySelector(".kiki-hud-cc"), (e) => {
@@ -1300,22 +1290,28 @@
   });
 
 
-  async function clearAllStorageAndConfig() {
-    if (confirm("Are you sure you want to clear ALL dictionaries, local storage, and AI configurations? This action cannot be undone.")) {
-      await localDB.clearAllStorage();
-      localStorage.removeItem("kiki_ai_base");
-      localStorage.removeItem("kiki_ai_key");
-      localStorage.removeItem("kiki_ai_model");
-      localStorage.removeItem("kiki_ai_lang");
-      localStorage.removeItem("kiki_ai_prompt_zh");
-      localStorage.removeItem("kiki_ai_prompt_en");
-      await refreshDictStats();
-      toast("✦ All dictionaries and AI configurations cleared.");
-      showSettingsModal("dict");
+  function refreshSubtitleVisibility(visible) {
+    STATE.subsVisible = visible;
+    const box = $("#kiki-captions");
+    if (box) {
+      box.classList.toggle("kiki-hidden", !visible);
+      if (!visible) closeLookup();
+      else if (STATE.idx >= 0 && typeof renderCue === "function") renderCue(STATE.idx);
     }
+    updateHud();
   }
 
-  async function showSettingsModal(initialTab = "dict") {
+  async function clearSiteDictionaries() {
+    if (!confirm("Delete all Kiki dictionaries for this site? Your global settings will be kept.")) return;
+    try {
+      await localDB.clearAllStorage();
+      await refreshDictStats();
+      toast("✦ This site's dictionaries were cleared.");
+      showSettingsModal("dict");
+    } catch { toast("Could not delete dictionaries. Close other tabs on this site and retry."); }
+  }
+
+  async function showSettingsModal(initialTab = "prefs") {
     if (typeof applyTheme === "function") applyTheme();
     let backdrop = document.getElementById("kiki-modal-backdrop");
     if (!backdrop) {
@@ -1354,10 +1350,10 @@
     let activeTab = initialTab;
 
     async function renderModal() {
-      const dicts = await localDB.getDictionaries();
+      const dicts = activeTab === "dict" ? await localDB.getDictionaries().catch(() => []) : [];
       const aiCfg = getAiConfig();
       const isLight = (typeof getResolvedTheme === "function" ? getResolvedTheme() : (STATE.theme || "dark")) === "light";
-      const themePref = STATE.theme || localStorage.getItem("kiki_theme") || "auto";
+      const themePref = STATE.theme;
 
       const colors = {
         cardBg: "var(--kiki-soft)", cardBorder: "var(--kiki-border)",
@@ -1403,7 +1399,12 @@
               <span class="kiki-modal-prog-text" style="font-size: 11px; opacity: 0.9; color: ${colors.textMuted};">Preparing...</span>
             </div>
 
-            <!-- Appearance & Web Trigger Group -->
+          </div>
+        `;
+      } else if (activeTab === "prefs") {
+        contentHtml = `
+          <div>
+            <p style="margin: 0 0 10px; font-size: 12px; color: ${colors.textSecondary};">These preferences apply to all sites.</p>
             <div style="background: ${colors.cardBg}; border: 1px solid ${colors.cardBorder}; border-radius: 10px; padding: 10px 12px; margin-top: 4px; display: flex; flex-direction: column; gap: 10px;">
               <div>
                 <div style="font-size: 12px; font-weight: 700; color: ${colors.textPrimary}; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;">
@@ -1420,14 +1421,14 @@
               <div style="border-top: 1px solid ${colors.divider}; padding-top: 8px;">
                 <div style="font-size: 12px; font-weight: 700; color: ${colors.textPrimary}; margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;">
                   <span>🌐 Web Word Lookup Trigger</span>
-                  <span style="font-size: 11px; color: ${colors.textMuted};">Modifier key for this site</span>
+                  <span style="font-size: 11px; color: ${colors.textMuted};">Modifier key across sites</span>
                 </div>
                 <select id="kiki-web-lookup-key-select" style="width: 100%; background: ${colors.inputBg}; color: ${colors.inputText}; border: 1px solid ${colors.inputBorder}; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-family: inherit; outline: none;">
-                  <option value="none" ${(STATE.webLookupKey || localStorage.getItem("kiki_web_lookup_key")) === "none" ? "selected" : ""}>None (Direct Click / Tap)</option>
-                  <option value="ctrl" ${(STATE.webLookupKey || localStorage.getItem("kiki_web_lookup_key") || "ctrl") === "ctrl" ? "selected" : ""}>Ctrl Key (Default)</option>
-                  <option value="alt" ${(STATE.webLookupKey || localStorage.getItem("kiki_web_lookup_key")) === "alt" ? "selected" : ""}>Option / Alt Key</option>
-                  <option value="meta" ${(STATE.webLookupKey || localStorage.getItem("kiki_web_lookup_key")) === "meta" ? "selected" : ""}>Command / Meta Key</option>
-                  <option value="ctrl_or_meta" ${(STATE.webLookupKey || localStorage.getItem("kiki_web_lookup_key")) === "ctrl_or_meta" ? "selected" : ""}>Ctrl or Command Key</option>
+                  <option value="none" ${STATE.webLookupKey === "none" ? "selected" : ""}>None (Direct Click / Tap)</option>
+                  <option value="ctrl" ${STATE.webLookupKey === "ctrl" ? "selected" : ""}>Ctrl Key (Default)</option>
+                  <option value="alt" ${STATE.webLookupKey === "alt" ? "selected" : ""}>Option / Alt Key</option>
+                  <option value="meta" ${STATE.webLookupKey === "meta" ? "selected" : ""}>Command / Meta Key</option>
+                  <option value="ctrl_or_meta" ${STATE.webLookupKey === "ctrl_or_meta" ? "selected" : ""}>Ctrl or Command Key</option>
                 </select>
               </div>
 
@@ -1448,46 +1449,18 @@
           </div>
         `;
       } else if (activeTab === "about") {
-        const cacheTime = localStorage.getItem("kiki_cache_time") || "Initial / Local";
-        const engineVer = window.__kiki_engine_version || localStorage.getItem("kiki_engine_version") || localStorage.getItem("kiki_cache_version") || "1.3.3";
-        const loaderVer = window.__kiki_loader_version || localStorage.getItem("kiki_loader_version") || "1.0.5";
-        const modulesList = ["theme", "core", "yomitan", "ai", "ui", "youtube", "web"];
-        const modStatus = modulesList.map(m => {
-          const has = !!localStorage.getItem("kiki_mod_" + m);
-          return `<div style="display:flex;justify-content:space-between;padding:4px 0;font-size:12px;color:${colors.textSecondary};border-bottom:1px dashed ${colors.divider};">
-            <span>• ${m}.js</span>
-            <span style="color:${has ? '#34D399' : '#818CF8'};font-weight:600;">${has ? 'Cached' : 'Active'}</span>
-          </div>`;
-        }).join("");
+        const engineVer = window.__kiki_engine_version;
+        const loaderVer = window.__kiki_loader_version || engineVer;
 
         contentHtml = `
           <div style="display: flex; flex-direction: column; gap: 12px; max-height: 420px; overflow-y: auto; padding-right: 4px;">
-            <div style="background: rgba(99, 102, 241, ${isLight ? '0.08' : '0.12'}); border: 1px solid rgba(165, 180, 252, ${isLight ? '0.3' : '0.25'}); border-radius: 12px; padding: 12px 14px;">
-              <div style="font-size: 16px; font-weight: 800; color: ${colors.textPrimary}; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                <span>✦ Kiki Immersion</span>
-                <span style="background: linear-gradient(135deg, #2563EB, #3B82F6); color: #FFF; font-size: 11px; padding: 2px 7px; border-radius: 6px; font-weight: 700;">Engine v${engineVer}</span>
-                <span style="background: ${isLight ? 'rgba(0,0,0,0.06)' : 'rgba(255, 255, 255, 0.12)'}; font-size: 11px; padding: 2px 7px; border-radius: 6px; color: ${colors.textSecondary}; font-weight: 600;">Loader v${loaderVer}</span>
-              </div>
-              <div style="font-size: 12px; color: ${colors.textMuted}; margin-top: 4px; line-height: 1.45;">
-                Touch & Mouse YouTube Immersion with Offline Yomitan, High-DPI Subtitles, AI Context & Hot-Reload Engine.
-              </div>
+            <div>
+              <strong>Kiki Immersion · v${engineVer}</strong> (Loader v${loaderVer})
+              <p>Settings are shared through your userscript manager. Dictionaries remain local to each site.</p>
+              <p>Update the loader in your userscript manager to update the engine.</p>
             </div>
-
-            <div style="background: ${colors.cardBg}; border: 1px solid ${colors.cardBorder}; border-radius: 10px; padding: 10px 12px;">
-              <div style="font-size: 12px; font-weight: 700; color: ${colors.textPrimary}; margin-bottom: 6px;">📦 Core Modules Status</div>
-              ${modStatus}
-              <div style="font-size: 11px; color: ${colors.textMuted}; margin-top: 8px;">
-                Cache Status: <span style="color: ${colors.textPrimary};">${escapeHtml(cacheTime)}</span>
-              </div>
-            </div>
-
             <div style="display: flex; flex-direction: column; gap: 8px;">
-              <button type="button" id="kiki-hot-reload-btn" style="background: linear-gradient(135deg, #2563EB, #6366F1); color: #FFF; border: none; border-radius: 10px; padding: 10px 14px; font-size: 13px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; box-shadow: 0 4px 12px rgba(37,99,235,0.35);">
-                <span>⚡ Check & Update Modules from GitHub (Hot-Reload)</span>
-              </button>
-              <button type="button" id="kiki-clear-cache-btn" style="background: ${colors.cardBg}; color: ${colors.textSecondary}; border: 1px solid ${colors.cardBorder}; border-radius: 10px; padding: 8px 14px; font-size: 12px; font-weight: 600; cursor: pointer;">
-                🗑 Clear Local Module Cache
-              </button>
+              <button type="button" id="kiki-reset-prefs" style="padding: 8px;">Reset Global Settings</button>
               <a href="https://github.com/kekeqwq/Kiki-Immersion" target="_blank" rel="noopener" style="text-align: center; font-size: 12px; color: #6366F1; text-decoration: none; padding-top: 4px; font-weight: 600;">
                 🔗 GitHub Repository (kekeqwq/Kiki-Immersion)
               </a>
@@ -1505,7 +1478,7 @@
             <div>
               <label style="display: block; font-size: 11.5px; font-weight: 600; color: ${colors.textMuted}; margin-bottom: 4px;">API KEY (OPENAI COMPATIBLE)</label>
               <div style="display: flex; gap: 6px;">
-                <input type="password" id="kiki-ai-key-input" value="${escapeHtml(aiCfg.apiKey)}" placeholder="sk-..." style="flex: 1; box-sizing: border-box; background: ${colors.inputBg}; border: 1px solid ${colors.inputBorder}; border-radius: 8px; padding: 8px 12px; color: ${colors.inputText}; font-size: 13px;">
+                <input type="password" id="kiki-ai-key-input" autocomplete="off" placeholder="${aiCfg.apiKey ? 'Key saved · leave blank to keep' : 'sk-...'}" style="flex: 1; box-sizing: border-box; background: ${colors.inputBg}; border: 1px solid ${colors.inputBorder}; border-radius: 8px; padding: 8px 12px; color: ${colors.inputText}; font-size: 13px;">
                 <button type="button" id="kiki-ai-key-toggle" style="background: ${colors.cardBg}; border: 1px solid ${colors.inputBorder}; color: ${colors.textPrimary}; border-radius: 8px; padding: 0 10px; font-size: 11px; cursor: pointer;">Show</button>
               </div>
             </div>
@@ -1570,7 +1543,8 @@
 
       setHtml(modal, `
         <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid ${colors.divider}; padding-bottom: 12px;">
-          <div style="display: flex; gap: 6px;">
+          <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+            <button type="button" class="kiki-tab-btn" data-tab="prefs" aria-selected="${activeTab === 'prefs'}" style="background: ${activeTab === 'prefs' ? '#6366F1' : colors.tabInactiveBg}; color: ${activeTab === 'prefs' ? '#FFF' : colors.tabInactiveText}; border: none; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;">Preferences</button>
             <button type="button" class="kiki-tab-btn" data-tab="dict" aria-selected="${activeTab === 'dict'}" style="background: ${activeTab === 'dict' ? '#2563EB' : colors.tabInactiveBg}; color: ${activeTab === 'dict' ? '#FFF' : colors.tabInactiveText}; border: none; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.15s;">📖 Dictionaries</button>
             <button type="button" class="kiki-tab-btn" data-tab="ai" aria-selected="${activeTab === 'ai'}" style="background: ${activeTab === 'ai' ? '#6366F1' : colors.tabInactiveBg}; color: ${activeTab === 'ai' ? '#FFF' : colors.tabInactiveText}; border: none; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.15s;">🤖 AI Context</button>
             <button type="button" class="kiki-tab-btn" data-tab="about" aria-selected="${activeTab === 'about'}" style="background: ${activeTab === 'about' ? '#10B981' : colors.tabInactiveBg}; color: ${activeTab === 'about' ? '#FFF' : colors.tabInactiveText}; border: none; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; transition: background 0.15s;">ℹ️ About & Updates</button>
@@ -1582,9 +1556,9 @@
           ${contentHtml}
         </div>
 
-        <div style="border-top: 1px solid ${colors.divider}; padding-top: 10px; display: flex; justify-content: flex-end;">
+        <div style="border-top: 1px solid ${colors.divider}; padding-top: 10px; display: ${activeTab === "dict" ? "flex" : "none"}; justify-content: flex-end;">
           <button type="button" class="kiki-modal-clear-all" style="background: rgba(239, 68, 68, 0.18); color: ${isLight ? '#DC2626' : '#FCA5A5'}; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; padding: 7px 12px; font-size: 11.5px; font-weight: 600; cursor: pointer;">
-            🗑 Clear All (Dicts & AI Config)
+            🗑 Clear This Site’s Dictionaries
           </button>
         </div>
       `);
@@ -1617,7 +1591,7 @@
         const doClear = (e) => {
           if (e.cancelable) e.preventDefault();
           e.stopPropagation();
-          clearAllStorageAndConfig();
+          if (e.isTrusted) clearSiteDictionaries();
         };
         clearBtn.addEventListener("click", doClear);
         clearBtn.addEventListener("touchend", doClear);
@@ -1625,55 +1599,15 @@
 
       
       if (activeTab === "about") {
-        modal.querySelector("#kiki-hot-reload-btn")?.addEventListener("click", async (e) => {
-          e.stopPropagation();
-          const btn = modal.querySelector("#kiki-hot-reload-btn");
-          if (btn) {
-            btn.disabled = true;
-            btn.innerHTML = "<span>⏳ Fetching latest modules from GitHub...</span>";
-          }
+        modal.querySelector("#kiki-reset-prefs")?.addEventListener("click", async e => {
+          if (!e.isTrusted || !confirm("Reset Kiki settings including the saved AI key on all sites? Dictionaries will be kept.")) return;
           try {
-            if (typeof window.__kiki_reload_modules === "function") {
-              await window.__kiki_reload_modules(true);
-            } else {
-              const list = ["theme", "core", "yomitan", "ai", "ui", "youtube", "web"];
-              const base = "https://raw.githubusercontent.com/kekeqwq/Kiki-Immersion/main/modules/";
-              let detectedVer = "1.2.5";
-              await Promise.all(list.map(async (m) => {
-                const r = await fetch(`${base}${m}.js?_t=${Date.now()}`, { cache: "no-store" });
-                if (!r.ok) throw new Error(`HTTP ${r.status} on ${m}.js`);
-                const t = await r.text();
-                localStorage.setItem("kiki_mod_" + m, t);
-                if (m === "core") {
-                  const mVer = t.match(/window\.__kiki_engine_version\s*=\s*["']([^"']+)["']/);
-                  if (mVer && mVer[1]) detectedVer = mVer[1];
-                }
-              }));
-              localStorage.setItem("kiki_cache_version", detectedVer);
-              localStorage.setItem("kiki_engine_version", detectedVer);
-              localStorage.setItem("kiki_cache_time", new Date().toLocaleString());
-              toast(`✅ Engine v${detectedVer} updated, reloading...`);
-              setTimeout(() => location.reload(), 800);
-            }
-          } catch (err) {
-            alert("Update failed: " + err.message);
-            if (btn) {
-              btn.disabled = false;
-              btn.innerHTML = "<span>⚡ Check & Update Modules from GitHub (Hot-Reload)</span>";
-            }
-          }
-        });
-
-        modal.querySelector("#kiki-clear-cache-btn")?.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (confirm("Are you sure you want to clear the local module cache? Modules will be re-fetched on next reload.")) {
-            ["core", "yomitan", "ai", "ui", "youtube"].forEach(m => localStorage.removeItem("kiki_mod_" + m));
-            localStorage.removeItem("kiki_cache_time");
-            localStorage.removeItem("kiki_cache_version");
-            localStorage.removeItem("kiki_engine_version");
-            toast("🗑 Local module cache cleared");
+            await storeSettings(Object.fromEntries(prefNames.map(name => [name, null])));
+            abortActiveAi();
+            await refreshGlobalSettings();
+            toast("Global settings reset.");
             renderModal();
-          }
+          } catch { settingsFailure(); }
         });
       }
 
@@ -1718,38 +1652,42 @@
             }
           });
         }
-
+      } else if (activeTab === "prefs") {
         const keySelect = modal.querySelector("#kiki-web-lookup-key-select");
         if (keySelect) {
-          keySelect.addEventListener("change", (e) => {
+          keySelect.addEventListener("change", async (e) => {
             const val = e.target.value;
+            try { await storeSettings({ webLookupKey: val }); }
+            catch { keySelect.value = STATE.webLookupKey; settingsFailure(); return; }
             STATE.webLookupKey = val;
-            try { localStorage.setItem("kiki_web_lookup_key", val); } catch {}
             toast(`✦ Web lookup trigger: ${val === "none" ? "Direct Click / Tap" : val.toUpperCase()}`);
           });
         }
 
         const studySelect = modal.querySelector("#kiki-study-mode-select");
         if (studySelect) {
-          studySelect.addEventListener("change", (e) => {
+          studySelect.addEventListener("change", async (e) => {
             const isEnabled = e.target.value === "1";
+            try { await storeSettings({ studyMode: isEnabled }); }
+            catch { studySelect.value = STATE.studyMode ? "1" : "0"; settingsFailure(); return; }
             STATE.studyMode = isEnabled;
-            try { localStorage.setItem("kiki_study_mode", isEnabled ? "1" : "0"); } catch {}
             toast(`✦ Exclusive Study Mode: ${isEnabled ? "Enabled (Lookup Only)" : "Disabled (Native Clicks Allowed)"}`);
           });
         }
 
         const themeSelect = modal.querySelector("#kiki-theme-select");
         if (themeSelect) {
-          themeSelect.addEventListener("change", (e) => {
+          themeSelect.addEventListener("change", async (e) => {
             const val = e.target.value;
+            try { await storeSettings({ theme: val }); }
+            catch { themeSelect.value = STATE.theme; settingsFailure(); return; }
             applyTheme(val);
             const label = val === "auto" ? "Auto (Follow Page/System)" : (val === "dark" ? "Catppuccin Macchiato" : "Catppuccin Latte");
             toast(`✦ Theme: ${label}`);
             renderModal();
           });
         }
-      } else {
+      } else if (activeTab === "ai") {
         const keyInput = modal.querySelector("#kiki-ai-key-input");
         const toggleBtn = modal.querySelector("#kiki-ai-key-toggle");
         if (toggleBtn && keyInput) {
@@ -1829,7 +1767,8 @@
 
         const saveBtn = modal.querySelector("#kiki-ai-save-btn");
         if (saveBtn) {
-          const doSave = (e) => {
+          const doSave = async (e) => {
+            if (!e.isTrusted || saveBtn.disabled) return;
             if (e.cancelable) e.preventDefault();
             e.stopPropagation();
             const base = modal.querySelector("#kiki-ai-base-input")?.value || "";
@@ -1850,22 +1789,26 @@
                 cachedPromptZh = promptInput.value;
               }
             }
-            saveAiConfig({
-              apiBase: base,
-              apiKey: key,
-              apiModel: model,
-              aiLang: lang,
-              aiMode: mode,
-              maxTokens: maxTok,
-              promptZh: cachedPromptZh,
-              promptEn: cachedPromptEn
-            });
-            toast("✦ AI configuration saved.");
-            saveBtn.textContent = "✓ Saved!";
-            setTimeout(() => { saveBtn.textContent = "Save AI Config"; }, 1500);
+            saveBtn.disabled = true;
+            try {
+              await saveAiConfig({
+                apiBase: base,
+                apiKey: key,
+                apiModel: model,
+                aiLang: lang,
+                aiMode: mode,
+                maxTokens: maxTok,
+                promptZh: cachedPromptZh,
+                promptEn: cachedPromptEn
+              });
+              if (keyInput) { keyInput.value = ""; keyInput.placeholder = getAiConfig().apiKey ? "Key saved · leave blank to keep" : "sk-..."; }
+              toast("✦ Global AI configuration saved.");
+              saveBtn.textContent = "✓ Saved!";
+              setTimeout(() => { saveBtn.textContent = "Save AI Config"; }, 1500);
+            } catch (err) { toast(err.message || "Could not save global AI settings."); }
+            finally { saveBtn.disabled = false; }
           };
           saveBtn.addEventListener("click", doSave);
-          saveBtn.addEventListener("touchend", doSave);
         }
 
         const pingBtn = modal.querySelector("#kiki-ai-ping-btn");
@@ -1877,7 +1820,7 @@
             const base = modal.querySelector("#kiki-ai-base-input")?.value || "";
             const key = modal.querySelector("#kiki-ai-key-input")?.value || "";
             const model = modal.querySelector("#kiki-ai-model-input")?.value || "";
-            if (!key.trim()) {
+            if (!key.trim() && !getAiConfig().apiKey) {
               pingResult.style.display = "block";
               pingResult.dataset.kikiStatus = "error";
               pingResult.textContent = "Please enter an API Key first.";
@@ -1890,7 +1833,11 @@
             pingResult.textContent = "Testing connection to " + (base || "OpenAI") + "...";
 
             try {
-              const res = await pingAiConnection({ base, key, model });
+              if (!e.isTrusted) return;
+              if (!key.trim() && normalizeAiBase(base) !== normalizeAiBase(getAiConfig().apiBase)) {
+                throw Error("Enter a key to test a different API endpoint.");
+              }
+              const res = await pingAiConnection({ base, key: key.trim() || getAiConfig().apiKey, model });
               if (res.ok) {
                 pingResult.dataset.kikiStatus = "success";
                 pingResult.textContent = "✓ Connected successfully! Model is responsive.";
@@ -1904,7 +1851,6 @@
             }
           };
           pingBtn.addEventListener("click", doPing);
-          pingBtn.addEventListener("touchend", doPing);
         }
       }
     }

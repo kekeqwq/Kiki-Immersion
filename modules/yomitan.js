@@ -1167,7 +1167,7 @@ class KikiDictDB {
     }
 
     /**
-     * Clear all dictionary data, terms, and web storage
+     * Clear only this origin’s Kiki dictionary database
      */
     async clearAllStorage() {
         try {
@@ -1179,10 +1179,8 @@ class KikiDictDB {
                 const req = indexedDB.deleteDatabase(this.dbName);
                 req.onsuccess = () => resolve();
                 req.onerror = () => reject(req.error);
-                req.onblocked = () => resolve();
+                req.onblocked = () => reject(Error("Dictionary database is open in another tab"));
             });
-            try { localStorage.clear(); } catch (e) {}
-            try { sessionStorage.clear(); } catch (e) {}
             return true;
         } catch (e) {
             console.error('[clearAllStorage error]', e);

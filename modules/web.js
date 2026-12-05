@@ -13,7 +13,7 @@
   // Supported modes: 'ctrl' (default), 'alt', 'meta', 'ctrl_or_meta'
   function getTriggerKey() {
     return (typeof STATE !== "undefined" && STATE.webLookupKey) ||
-           localStorage.getItem("kiki_web_lookup_key") || "ctrl";
+           "ctrl";
   }
 
   function isTriggerKeyPressed(e) {
@@ -27,7 +27,7 @@
 
   function isStudyMode() {
     return (typeof STATE !== "undefined" && !!STATE.studyMode) ||
-           localStorage.getItem("kiki_study_mode") === "1";
+           false;
   }
 
   function dispatchNativeClick(target, clientX, clientY) {
@@ -595,7 +595,7 @@
       e.preventDefault();
       e.stopPropagation();
       if (typeof showSettingsModal === "function") {
-        showSettingsModal("dict");
+        showSettingsModal("prefs");
       }
     }
   }, { capture: true });

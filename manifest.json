@@ -1,10 +1,15 @@
 {
   "name": "Kiki Immersion",
-  "version": "1.4.5",
-  "loaderVersion": "1.2.5",
-  "updated": "2026-11-21",
+  "version": "2.0.0",
+  "loaderVersion": "2.0.0",
+  "updated": "2026-12-05",
   "repository": "https://github.com/kekeqwq/Kiki-Immersion",
   "modules": [
+    {
+      "name": "settings",
+      "path": "modules/settings.js",
+      "description": "Global extension-backed preferences, independent from site dictionaries"
+    },
     {
       "name": "theme",
       "path": "modules/theme.js",
@@ -28,7 +33,7 @@
     {
       "name": "ui",
       "path": "modules/ui.js",
-      "description": "HUD bar, Yomitan card UI, settings modal, about/hot-update modal, and subtitles overlay"
+      "description": "HUD bar, Yomitan card UI, settings modal, about modal, and subtitles overlay"
     },
     {
       "name": "youtube",

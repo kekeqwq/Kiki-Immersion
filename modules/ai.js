@@ -3,14 +3,23 @@
 // Version: 1.4.0
 // =============================================================
 
+  function normalizeAiBase(base) {
+    const url = new URL(base.trim() || AI_DEFAULTS.apiBase);
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+    if ((url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) || url.username || url.password || url.search || url.hash) {
+      throw Error('Use an HTTPS API URL (HTTP allowed for loopback), without credentials, query or fragment.');
+    }
+    return url.href.replace(/\/+$/, '');
+  }
+
   async function pingAiConnection({ base, key, model }) {
-    let root = (base || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
+    const root = normalizeAiBase(base);
     const url = root.endsWith("/chat/completions") ? root : root + "/chat/completions";
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch(url, {
-        method: "POST",
+        method: "POST", redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
         headers: {
           "Content-Type": "application/json",
           "Authorization": "Bearer " + key
@@ -22,10 +31,7 @@
         }),
         signal: controller.signal
       });
-      if (!res.ok) {
-        const txt = await res.text().catch(() => "");
-        throw new Error("HTTP " + res.status + " " + txt.slice(0, 140));
-      }
+      if (!res.ok) throw new Error("HTTP " + res.status);
       return { ok: true };
     } finally {
       clearTimeout(timer);
@@ -33,7 +39,7 @@
   }
 
   async function streamChat({ base, key, model, system, user, messages, maxTokens, signal, onChunk, onReasoningChunk }) {
-    let root = (base || "https://api.openai.com/v1").trim().replace(/\/+$/, "");
+    const root = normalizeAiBase(base);
     const url = root.endsWith("/chat/completions") ? root : root + "/chat/completions";
 
     const chatMessages = messages && messages.length
@@ -71,7 +77,7 @@
 
     const fetchPromise = (async () => {
       const res = await fetch(url, {
-        method: "POST",
+        method: "POST", redirect: "error", credentials: "omit", referrerPolicy: "no-referrer",
         headers: {
           "Content-Type": "application/json",
           "Authorization": "Bearer " + key
@@ -80,10 +86,7 @@
         signal
       });
 
-      if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        throw new Error("HTTP " + res.status + " " + errText.slice(0, 240));
-      }
+      if (!res.ok) throw new Error("HTTP " + res.status);
 
       firstChunk = true;
       clearTimeout(timer);
@@ -391,11 +394,11 @@
     });
 
     const modeSelect = card.querySelector(".kiki-card-mode-select");
-    modeSelect?.addEventListener("change", (e) => {
+    modeSelect?.addEventListener("change", async (e) => {
       e.stopPropagation();
-      const newMode = modeSelect.value;
-      saveAiConfig({ aiMode: newMode });
-      explainWithAiInCard(card, term, sentence);
+      try { await saveAiConfig({ aiMode: modeSelect.value }); }
+      catch { settingsFailure(); return; }
+      if (token === STATE.aiToken) explainWithAiInCard(card, term, sentence);
     });
 
     const scrollContainer = card.querySelector(".kiki-ai-scroll-container");

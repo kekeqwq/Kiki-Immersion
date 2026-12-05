@@ -29,7 +29,8 @@
   function nativeVideoMatchesPage() {
     const p = playerEl();
     try {
-      const id = p?.getVideoData?.()?.video_id || p?.getPlayerResponse?.()?.videoDetails?.videoId;
+      const id = p?.getVideoData?.()?.video_id || p?.getPlayerResponse?.()?.videoDetails?.videoId ||
+        (typeof playerApi === "function" && playerApi("video"));
       return !id || id === currentVideoId();
     } catch { return false; }
   }
@@ -60,7 +61,7 @@
       if (pot) {
         lastPoToken = pot;
         if (typeof STATE !== "undefined") STATE.lastPoToken = pot;
-        try { sessionStorage.setItem("kiki_pot", pot); } catch {}
+        try { sessionStorage.setItem("kiki_v2_pot", pot); } catch {}
       }
     } catch {}
     let urlVid = "";
@@ -128,6 +129,8 @@
 
   function getInnertubeKey() {
     try {
+      const sharedKey = playerApi("key");
+      if (sharedKey) return sharedKey;
       if (window.ytcfg && typeof window.ytcfg.get === "function") {
         const k = window.ytcfg.get("INNERTUBE_API_KEY");
         if (k) return k;
@@ -266,7 +269,7 @@
           const ctrl = new AbortController();
           const tid = setTimeout(() => ctrl.abort(), 2500);
           try {
-            const res = await origFetch.call(window, url, {
+            const res = await (window.origFetch || fetch).call(window, url, {
               method: "POST",
               credentials: "omit",
               headers: { "content-type": "application/json" },
@@ -626,17 +629,7 @@
   }
 
   function setMaxQuality() {
-    const p = playerEl();
-    try {
-      if (p && typeof p.getAvailableQualityLevels === "function") {
-        const levels = p.getAvailableQualityLevels();
-        if (levels && levels.length) {
-          p.setPlaybackQualityRange(levels[0], levels[0]);
-          toast("Max quality: " + levels[0]);
-          return;
-        }
-      }
-    } catch {}
+    playerApi("quality");
     toast("HD quality set");
   }
 
@@ -1222,7 +1215,7 @@
       const iv = setInterval(() => {
         const v = videoEl();
         const p = playerEl();
-        const hasPr = p && typeof p.getPlayerResponse === "function" && Boolean(p.getPlayerResponse());
+        const hasPr = p?.getPlayerResponse?.() || playerApi("video");
         if (p && v && (v.readyState >= 1 || v.duration > 0 || hasPr || Date.now() - t0 > 4500)) {
           clearInterval(iv);
           resolve();
@@ -1281,13 +1274,13 @@
     } catch {}
     try {
       const flexy = document.querySelector("ytd-watch-flexy");
-      const ct = flexy?.playerData?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+      const ct = (flexy?.playerData || playerApi("response"))?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
       const filtered = filterTracks(ct);
       if (filtered.length) return filtered;
     } catch {}
     try {
       const ct = window.ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-      const filtered = filterTracks(ct);
+      const filtered = filterTracks(ct).concat(filterTracks(playerApi("tracks")));
       if (filtered.length) return filtered;
     } catch {}
     return [];
@@ -1303,7 +1296,7 @@
       }
     } catch {}
     try {
-      const dl = window.ytInitialPlayerResponse?.microformat?.playerMicroformatRenderer?.defaultLanguage;
+      const dl = (window.ytInitialPlayerResponse || playerApi("response"))?.microformat?.playerMicroformatRenderer?.defaultLanguage;
       if (typeof dl === "string" && dl) return dl.toLowerCase();
     } catch {}
     try {
@@ -1392,27 +1385,10 @@
 
   function ensureCaptionsActive(targetTrack = null) {
     try {
-      const p = playerEl();
-      if (p) {
-        if (typeof p.loadModule === "function") {
-          try { p.loadModule("captions"); } catch {}
-        }
-        if (typeof p.setOption === "function") {
-          try {
-            const lang = targetTrack?.languageCode || detectVideoLanguage() || "ja";
-            const trackOption = {
-              languageCode: lang
-            };
-            if (targetTrack?.vssId || targetTrack?.vss_id) {
-              trackOption.vss_id = targetTrack.vssId || targetTrack.vss_id;
-            }
-            p.setOption("captions", "track", trackOption);
-          } catch {}
-        }
-        if (typeof p.toggleSubtitlesOn === "function") {
-          try { p.toggleSubtitlesOn(); } catch {}
-        }
-      }
+      const trackOption = { languageCode: targetTrack?.languageCode || detectVideoLanguage() || "ja" };
+      if (targetTrack?.vssId || targetTrack?.vss_id) trackOption.vss_id = targetTrack.vssId || targetTrack.vss_id;
+      playerApi("track", trackOption);
+      playerApi("captions");
       const ccButtons = queryCaptionElements(".ytp-subtitles-button");
       ccButtons.forEach((btn) => {
         if (!btn) return;
@@ -1491,7 +1467,7 @@
         const p = document.querySelector('[target-id="engagement-panel-searchable-transcript"]');
         if (!p) return null;
         try {
-          const list = p.data?.content?.transcriptRenderer?.content?.transcriptSearchPanelRenderer?.body?.transcriptSegmentListRenderer;
+          const list = (p.data || (typeof playerApi === "function" && playerApi("transcript", null, p)))?.content?.transcriptRenderer?.content?.transcriptSearchPanelRenderer?.body?.transcriptSegmentListRenderer;
           const rawSegs = list?.initialSegments;
           if (rawSegs && rawSegs.length >= 5) {
             const parsed = rawSegs.map(s => {
@@ -1512,10 +1488,11 @@
           if (domSegs && domSegs.length >= 5) {
             const parsed = Array.from(domSegs).map(s => {
               let start = 0, end = 0, text = "";
-              if (s.data) {
-                start = parseInt(s.data.startMs || "0", 10);
-                end = parseInt(s.data.endMs || "0", 10);
-                if (s.data.snippet?.runs) text = s.data.snippet.runs.map(x => x.text).join("");
+              const data = s.data || (typeof playerApi === "function" && playerApi("transcript", null, s));
+              if (data) {
+                start = parseInt(data.startMs || "0", 10);
+                end = parseInt(data.endMs || "0", 10);
+                if (data.snippet?.runs) text = data.snippet.runs.map(x => x.text).join("");
               }
               if (!text) {
                 const textEl = s.querySelector(".segment-text, yt-formatted-string");
@@ -1655,18 +1632,6 @@
 
     if (!sessionIsCurrent(session)) return;
     // 3. Instruct player to switch to this track
-    try {
-      const p = playerEl();
-      if (p && typeof p.setOption === "function") {
-        const trkOpt = {
-          languageCode: track.languageCode
-        };
-        if (track.vssId || track.vss_id) {
-          trkOpt.vss_id = track.vssId || track.vss_id;
-        }
-        p.setOption("captions", "track", trkOpt);
-      }
-    } catch {}
     ensureCaptionsActive(track);
 
     // 3. Wait up to 1500ms for player network response to be intercepted
@@ -1782,7 +1747,7 @@
         try {
           const ctrl = new AbortController();
           const tid = setTimeout(() => ctrl.abort(), 2000);
-          const res = await origFetch.call(window, `https://www.youtube.com/watch?v=${vid}`, {
+          const res = await (window.origFetch || fetch).call(window, `https://www.youtube.com/watch?v=${vid}`, {
             credentials: "omit",
             signal: ctrl.signal
           });
@@ -2125,7 +2090,7 @@
         const vState = v ? (v.paused ? "Paused" : "Play") : "NoVid";
         const hudState = hudEl ? (hudEl.offsetWidth > 0 ? `${hudEl.offsetWidth}x${hudEl.offsetHeight}` : "0px") : "NULL";
         const trkCount = v && v.textTracks ? v.textTracks.length : 0;
-        const kikiVer = window.__kiki_engine_version || localStorage.getItem("kiki_cache_version") || "1.2.5";
+        const kikiVer = window.__kiki_engine_version;
         console.log(`[Kiki Status] v${kikiVer} [HUD:${hudState}|${vState}|TT:${trkCount}]`);
       }, 700);
       setTimeout(() => {
@@ -2144,5 +2109,5 @@
 
 
 
-  console.log('[Kiki Immersion] v1.3.3 Modular Engine Loaded on:', location.href);
+  console.log('[Kiki Immersion] Engine ready:', window.__kiki_engine_version);
 })();

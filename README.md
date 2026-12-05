@@ -1,14 +1,14 @@
 # Kiki Immersion
 
-> *Touch & Mouse YouTube Immersion with Yomitan Dictionary Lookup, Translucent Liquid Glass Subtitles, AI Contextual Engine & Dynamic Hot-Reload.*
+> *Touch & Mouse YouTube Immersion with Yomitan Dictionary Lookup, Translucent Liquid Glass Subtitles, AI Contextual Engine & Global Settings.*
 
-![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chrome%20%7C%20Edge-blue.svg) ![Release](https://img.shields.io/badge/engine-v1.4.5-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v1.2.5-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Modular%20%26%20Hot--Reload-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chrome%20%7C%20Edge-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.0.0-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.0.0-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Modular%20%26%20Hot--Reload-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 
 ---
 
 ## 🚀 One-Click Installation
 
-Installing Kiki Immersion is fully automated across all modern desktop and mobile browsers via userscript managers:
+Install the loader with a userscript manager. This is the only supported installer:
 
 👉 **[Click Here to Install Kiki Immersion (loader.user.js)](https://raw.githubusercontent.com/kekeqwq/Kiki-Immersion/main/loader.user.js)**
 
@@ -17,7 +17,15 @@ Installing Kiki Immersion is fully automated across all modern desktop and mobil
 - **Chrome / Brave / Edge (via Tampermonkey / Violentmonkey)**:  
   Clicking the link will automatically open Tampermonkey's native installer interface. Click **Install** to finish.
 
-*(Optional Standalone Bundle: If you prefer an entirely offline monolithic userscript without dynamic module fetching from GitHub, you can install [`dist/kiki-immersion.user.js`](https://raw.githubusercontent.com/kekeqwq/Kiki-Immersion/main/dist/kiki-immersion.user.js)).*
+**Upgrading to 2.0:** Remove or replace the previous Kiki script instead of running both, and grant storage permissions if prompted. Keep the installed filename stable in Safari Userscripts; it uses the filename to namespace settings. The loader ships with the engine and updates through the userscript manager. It does not fetch or evaluate executable modules from website storage.
+
+### Shared settings (including the AI key)
+
+Open Kiki → **AI Context** on a trusted page, enter your endpoint, model, and API key, then select **Save AI Config**. The key field is blank after saving; leave it blank to keep the stored key. Changing the endpoint requires entering the key again. Use HTTPS (HTTP is allowed for loopback), and an endpoint that permits browser CORS requests.
+
+On **one device, in one Safari profile, with the same installed script**, AI settings, theme and lookup preferences are shared across sites through the manager's `GM.getValue` / `GM.setValue`. They survive normal browser restarts and are not tied to any site's data. This is not iCloud sync or Keychain: the key is stored unencrypted by Kiki in the extension's storage, and removing that storage can erase it. An unsaved key is temporarily present in the input while you type; configure it on a site you trust. Saved keys aren't put into page storage, page-world messages, or back into the settings field.
+
+**No migration.** Kiki removes legacy website configuration and module caches when each site is visited with the updated loader. You'll need to set up AI and your preferred lookup shortcut again, once. It doesn't delete imported dictionaries or unrelated website data. **About & Updates → Reset Global Settings** is separate from **Clear This Site’s Dictionaries**.
 
 ---
 
@@ -46,7 +54,7 @@ Installing Kiki Immersion is fully automated across all modern desktop and mobil
 ### 3. Netflix + asbplayer (AI Subtitle Lookup)
 - Load text subtitles with **asbplayer**. Kiki supports both regular and fullscreen subtitle overlays; Netflix's image-only subtitles are not OCRed.
 - Use your **existing Kiki modifier + click** on a subtitle word to open AI directly. Yomitan's separate shortcut remains unchanged.
-- Configure the AI API key on **netflix.com** via `Alt/Option + K` → AI Configuration (or the card's settings button). Configuration is origin-local; settings on YouTube or app.asbplayer.dev are not automatically shared.
+- Configure the AI key once on any trusted page via `Alt/Option + K` → **AI Context**. Netflix uses the same saved configuration as YouTube and LingQ.
 - AI receives every line of the current source subtitle, the current reference translation tracks, and up to two previous **observed** cues when available. Hidden transcript caches, player controls and ruby annotations are excluded.
 - The context is frozen at lookup time, including for mode changes and follow-up questions. Seeking clears the preceding-cue history. Only playback paused by Kiki is resumed when the card closes.
 
@@ -84,13 +92,13 @@ Kiki Immersion features a touch-first design built specifically for iPad, tablet
 1. **Catppuccin UI (Latte & Macchiato)**
    - **Light: Catppuccin Latte** (`catppuccin_latte`); **Dark: Catppuccin Macchiato** (`catppuccin_macchiato`), using the official palette with Mauve accents.
    - Shared tokens cover dictionary/AI cards, settings tabs and forms, subtitle overlays and word highlights, HUD, track menus, notifications, loading/progress, and phrase waves. Only Kiki UI is themed; native Netflix/asbplayer/Yomitan interfaces are not recolored.
-   - Settings → Appearance offers Auto (follow page, system fallback), Latte, and Macchiato. Open UI follows theme changes without discarding form drafts.
+   - Settings → Preferences → Appearance offers Auto (follow page, system fallback), Latte, and Macchiato. Open UI follows theme changes without discarding form drafts.
    - The Kiki Bar and notifications anchor to the player, not the page/sidebar. Scroll, resize, theater mode and fullscreen update their placement; narrow players use compact controls. Subtitle on/off colors come from the active palette rather than legacy inline colors.
-   - **Loader users upgrading from 1.1.x must update `loader.user.js` to 1.2.0 or newer** so the new shared `theme.js` module is loaded. Standalone users update `dist/kiki-immersion.user.js`.
+   - Theme preference is global; Auto still resolves the palette independently for each page.
    - Palette attribution: [Catppuccin](https://catppuccin.com/palette/), [MIT license](assets/CATPPUCCIN-LICENSE).
 
 2. **First-Party Offline Yomitan Dictionary & Audio Engine**
-   - High-performance client-side IndexedDB dictionary parser supporting standard Yomitan / Yomichan `.zip` files.
+   - Site-local IndexedDB parser supporting standard Yomitan / Yomichan `.zip` files. Keep the ZIP in Files/iCloud Drive for re-import; a [shared dictionary store](docs/dictionary-storage.md) is not part of this release.
    - Offline audio pronunciation playback and pitch accent visual graphs.
    - Dictionary cross-reference links (`?query=...`, `yomichan://search?...`, `yomitan://search?...`) open the referenced definition in the current card while preserving the original sentence, paragraph and popup placement. External HTTP(S) sources open separately; executable URL schemes are rejected.
    - Multi-word compound matching and automatic Japanese deinflection / English lemmatization.
@@ -116,26 +124,25 @@ Kiki Immersion features a touch-first design built specifically for iPad, tablet
 
 ```text
 Kiki-Immersion/
-├── loader.user.js            # Universal auto-updating loader script
-├── assets/
-│   └── gesture_guide.jpg     # Touch gesture illustration diagram
-├── modules/                  # Modular engine source code
-│   ├── theme.js              # Shared Catppuccin Latte/Macchiato palette & UI styles
-│   ├── core.js               # State, theme management, base styles & utilities
-│   ├── yomitan.js            # Yomitan offline IndexedDB dictionary & audio
-│   ├── ai.js                 # AI explanation engine, streaming & exploration pills
-│   ├── ui.js                 # HUD bar, card layout, settings & update modal
-│   ├── web.js                # Universal non-intrusive web word lookup
-│   └── youtube.js            # YouTube DOM adapter, subtitle sync & touch gestures
-├── manifest.json             # Module registry and metadata manifest
-├── scripts/                  # Build and bundling scripts
-│   ├── bundle.py             # Generates dist single-file bundle
-│   └── build_all.py          # Build and sync utilities
-└── dist/
-    └── kiki-immersion.user.js # Standalone monolithic bundle (fully offline)
+├── loader.user.js            # Generated; only supported installation entry
+├── modules/                  # Engine source (settings, theme, dictionary, AI, UI, web, YouTube)
+├── scripts/
+│   ├── loader.template.js    # Userscript metadata + isolated boot + YouTube adapter
+│   └── bundle.py             # Builds the loader and a test-only fixture
+└── test/
 ```
 
+Run `python3 scripts/bundle.py` after changing module sources or the loader template.
+
 ---
+
+## 🧪 Global Settings Regression Tests
+
+```sh
+node scripts/test_global_settings.js
+```
+
+Exercises the production storage and AI configuration functions across isolated test origins backed by one mock GM store. The real Safari check used two local origins and a mock AI provider that verified the fake Bearer key. It did not access any real API key.
 
 ## 🧪 YouTube Playback / Navigation Regression Tests
 

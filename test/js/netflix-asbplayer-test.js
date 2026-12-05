@@ -32,7 +32,9 @@
     throw new Error('Missing fixture word: ' + word);
   }
   try {
+    await kikiFixtureReady;
     await wait();
+    check(!localStorage.getItem("kiki_ai_key") && !localStorage.getItem("kiki_mod_ai") && localStorage.getItem("host-preference") === "keep", "Upgrade removes only Kiki’s legacy preferences and module cache");
     const video = document.querySelector('video');
     let paused = true, time = 10, playCalls = 0;
     Object.defineProperties(video, {
@@ -342,11 +344,16 @@
     subtitles.innerHTML = original;
 
     await wait(650);
-    localStorage.removeItem('kiki_ai_key');
+    await showSettingsModal('ai');
+    check(!document.querySelector('#kiki-ai-key-input').value && !document.querySelector('#kiki-settings-modal').innerHTML.includes('fixture-not-a-real-key'), 'Saved API key is not present in the settings DOM');
+    hideSettingsModal();
+    fixtureSettings.delete('kiki.settings.v2.provider');
+    window.dispatchEvent(new Event('focus'));
+    await wait();
     gesture('emotion');
     await wait();
     check(card().classList.contains('show') && !!card().querySelector('.kiki-card-open-ai-cfg-btn'), 'Missing AI key shows configuration UI');
-    check(localStorage.getItem('kiki_web_lookup_key') === 'alt', 'Configured trigger key preserved');
+    check(STATE.webLookupKey === 'alt', 'Configured trigger key preserved');
     closeLookup();
   } catch (error) {
     results.push({ label: error.stack || error.message, passed: false });

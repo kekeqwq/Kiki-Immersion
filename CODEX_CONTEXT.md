@@ -1,4 +1,6 @@
-# CODEX_CONTEXT.md — Kiki Immersion 项目交接文档
+# CODEX_CONTEXT.md — Kiki Immersion 项目交接文档（历史）
+
+> This is an archived architectural snapshot, not installation or release guidance. For v2 and later see [README.md](README.md). The old standalone installers and dynamic module cache are gone.
 
 > **Last Updated**: 2026-09-23
 > **Engine Version**: 1.2.8 | **Loader Version**: 1.0.5
