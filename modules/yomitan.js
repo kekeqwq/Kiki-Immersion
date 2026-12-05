@@ -1241,6 +1241,13 @@ class KikiSearchEngine {
      * @param {string} text Target term or phrase to search
      * @returns {Promise<Array>} List of resolved entries with full rich content
      */
+    async hasExactPhrase(term) {
+        const dicts = this.dictCache || await this.refreshDictCache();
+        if (![...dicts.values()].some(dict => dict.enabled)) return false;
+        const rows = await this.db.getTermsByTerm(term);
+        return rows.some(row => dicts.get(row.dictId)?.enabled);
+    }
+
     async search(text) {
         if (!text || typeof text !== 'string') return [];
         const cleanText = text.trim();
@@ -1718,6 +1725,7 @@ window.KikiAudioEngine = KikiAudioEngine;
         s.textContent = styles;
       }
       updateHud();
+      window.dispatchEvent(new Event("kiki:dictionary-change"));
     } catch (err) {
       console.warn("[Kiki refreshDictStats error]", err);
     }

@@ -1,9 +1,9 @@
 // =============================================================
 // Kiki Immersion - Core Module (State, Config, Styles, Utilities)
-// Version: 2.1.1
+// Version: 2.1.2
 // =============================================================
 
-  window.__kiki_engine_version = "2.1.1";
+  window.__kiki_engine_version = "2.1.2";
 
   let savedPot = "";
   try {
@@ -43,38 +43,65 @@
     capturedLastUrl: window.__kiki_capturedUrl || "",
     capturedBody: window.__kiki_capturedBody || "",
     capturedVideoId: "",
-    engineVersion: "2.1.1"
+    engineVersion: "2.1.2"
   };
 
   // -------------------------------------------------------------
   // Theme Management (Liquid Glass Dark & Light Modes)
   // -------------------------------------------------------------
+  const themeAttributes = ["data-reader-theme", "data-theme", "data-color-mode"];
+  function explicitTheme(element) {
+    if (!element) return null;
+    for (const name of themeAttributes) {
+      const value = element.getAttribute(name)?.trim().toLowerCase();
+      if (value === "light" || value === "dark") return value;
+    }
+    const classes = element.classList;
+    for (const mode of ["dark", "light"]) {
+      if (classes.contains(mode) || classes.contains(`theme-luminosity-${mode}`) ||
+          classes.contains(`is-${mode}-theme`) || classes.contains(`${mode}-theme`)) return mode;
+    }
+    // YouTube removes this attribute when following Light, so absence
+    // (or dark="false") is not conclusive on its own.
+    return element.hasAttribute("dark") && element.getAttribute("dark") !== "false" ? "dark" : null;
+  }
+  function backgroundIsDark(color) {
+    const match = /^(rgba?|oklch|oklab)\(([^)]+)\)$/i.exec(color);
+    if (!match) return null;
+    const [name, value] = match.slice(1);
+    const parts = value.trim().split(/[\s,/]+/);
+    const number = (token, scale = 1) => token?.endsWith("%") ? parseFloat(token) * scale / 100 : Number(token);
+    const alpha = parts[3] == null ? 1 : number(parts[3]);
+    if (parts.length < 3 || !Number.isFinite(alpha) || alpha <= 0.1) return null;
+    if (name.startsWith("ok")) {
+      // OKLab/OKLCH L is perceptual lightness, not an RGB channel.
+      const lightness = number(parts[0]);
+      return Number.isFinite(lightness) ? lightness < 0.6 : null;
+    }
+    const [r, g, b] = parts.map(token => number(token, 255));
+    if (![r, g, b].every(Number.isFinite)) return null;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) < 128;
+  }
   function isPageDark() {
     try {
-      const docEl = document.documentElement;
-      if (docEl) {
-        if (docEl.hasAttribute("dark") && docEl.getAttribute("dark") !== "false") return true;
-        if (docEl.classList.contains("dark") || docEl.getAttribute("data-theme") === "dark" || docEl.getAttribute("data-color-mode") === "dark") return true;
-      }
+      const root = document.documentElement;
       const body = document.body;
-      if (body) {
-        if (body.classList.contains("dark") || body.classList.contains("theme-luminosity-dark") || body.classList.contains("is-dark-theme") || body.classList.contains("dark-theme")) return true;
-        if (body.getAttribute("data-theme") === "dark" || body.getAttribute("data-color-mode") === "dark") return true;
-      }
-      // Check computed background color of body, main containers, or docEl
-      const checkList = [body, document.querySelector("#app, main, ytd-app, #content, .reader-container, #lesson-reader, article.sentence-text"), docEl];
-      for (const el of checkList) {
+      // LingQ's reader mode takes precedence over the surrounding shell.
+      const reader = body?.getAttribute("data-reader-theme") || document.querySelector(".reader-appearance")?.getAttribute("data-reader-theme");
+      if (reader === "light" || reader === "dark") return reader === "dark";
+      const declared = explicitTheme(root) || explicitTheme(body);
+      if (declared) return declared === "dark";
+      const surfaces = [document.querySelector(".reader-appearance"), body, root,
+        ...document.querySelectorAll("#app, main, ytd-app, #content, .reader-container, #lesson-reader, article.sentence-text")];
+      for (const el of surfaces) {
         if (!el) continue;
-        const bColor = window.getComputedStyle(el).backgroundColor;
-        const rgb = bColor ? bColor.match(/\d+/g) : null;
-        if (rgb && rgb.length >= 3) {
-          const r = +rgb[0], g = +rgb[1], b = +rgb[2];
-          const alpha = rgb.length >= 4 ? +rgb[3] : 1;
-          if (alpha > 0.1) {
-            const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            return lum < 128;
-          }
-        }
+        const dark = backgroundIsDark(window.getComputedStyle(el).backgroundColor);
+        if (dark !== null) return dark;
+      }
+      for (const el of [body, root]) {
+        if (!el) continue;
+        const scheme = window.getComputedStyle(el).colorScheme;
+        if (scheme === "light" || scheme === "dark") return scheme === "dark";
       }
     } catch {}
     return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
@@ -122,11 +149,9 @@
   try {
     const themeMo = new MutationObserver(() => { if (STATE.theme === 'auto') applyTheme(); });
     const attachThemeMo = () => {
-      if (document.documentElement) {
-        themeMo.observe(document.documentElement, { attributes: true, attributeFilter: ["dark", "data-theme", "class", "style", "data-color-mode"] });
-      }
-      if (document.body) {
-        themeMo.observe(document.body, { attributes: true, attributeFilter: ["dark", "data-theme", "class", "style", "data-color-mode"] });
+      const attributeFilter = ["dark", "class", "style", ...themeAttributes];
+      for (const el of [document.documentElement, document.body, document.querySelector(".reader-appearance")]) {
+        if (el) themeMo.observe(el, { attributes: true, attributeFilter });
       }
     };
     if (document.documentElement) attachThemeMo();

@@ -387,6 +387,7 @@
     check(card().classList.contains('show') && !!card().querySelector('.kiki-card-open-ai-cfg-btn'), 'Missing AI key shows configuration UI');
     check(STATE.webLookupKey === 'alt', 'Configured trigger key preserved');
     closeLookup();
+    await window.testKikiLingQScroll(check);
   } catch (error) {
     results.push({ label: error.stack || error.message, passed: false });
   }

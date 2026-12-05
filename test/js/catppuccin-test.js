@@ -68,6 +68,29 @@ window.testKikiCatppuccin = async function(check) {
     applyTheme('light');
     check(color(card) === rgb(KikiTheme.palettes.light.text), 'Explicit Latte overrides page dark classes');
     document.body.classList.remove('theme-luminosity-dark');
+    const oldBg = document.body.style.backgroundColor;
+    try {
+      document.body.style.backgroundColor = 'oklch(1 0 0)';
+      applyTheme('auto');
+      check(document.documentElement.dataset.kikiPalette === 'catppuccin_latte', 'Auto interprets OKLCH white as light rather than rgb(1,0,0)');
+      document.body.style.backgroundColor = 'oklch(22% 0.02 270)';
+      applyTheme();
+      check(document.documentElement.dataset.kikiPalette === 'catppuccin_macchiato', 'Auto interprets dark OKLCH page backgrounds');
+      document.body.classList.add('is-light-theme');
+      applyTheme();
+      check(document.documentElement.dataset.kikiPalette === 'catppuccin_latte', 'Explicit LingQ light theme takes priority over background inference');
+      document.body.dataset.readerTheme = 'dark';
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(document.documentElement.dataset.kikiPalette === 'catppuccin_macchiato', 'Auto follows live reader theme changes before shell theme');
+      document.body.dataset.readerTheme = 'light';
+      await new Promise(resolve => setTimeout(resolve, 0));
+      check(document.documentElement.dataset.kikiPalette === 'catppuccin_latte', 'Auto switches back to Latte when the reader chooses Light');
+    } finally {
+      delete document.body.dataset.readerTheme;
+      document.body.classList.remove('is-light-theme');
+      document.body.style.backgroundColor = oldBg;
+      applyTheme();
+    }
     await window.testKikiPlayerOverlays(check);
   } finally {
     document.body.classList.remove('theme-luminosity-dark');

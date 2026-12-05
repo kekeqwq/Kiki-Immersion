@@ -2,7 +2,7 @@
 
 > *Touch & Mouse YouTube Immersion with Yomitan Dictionary Lookup, Translucent Liquid Glass Subtitles, AI Contextual Engine & Global Settings.*
 
-![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.1.1-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.1.1-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.1.2-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.1.2-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 
 ---
 
@@ -94,14 +94,14 @@ Kiki Immersion features a touch-first design built specifically for iPad, tablet
    - Shared tokens cover dictionary/AI cards, settings tabs and forms, subtitle overlays and word highlights, HUD, track menus, notifications, loading/progress, and phrase waves. Only Kiki UI is themed; native Netflix/asbplayer/Yomitan interfaces are not recolored.
    - Settings → Preferences → Appearance offers Auto (follow page, system fallback), Latte, and Macchiato. Open UI follows theme changes without discarding form drafts.
    - The Kiki Bar and notifications anchor to the player, not the page/sidebar. Scroll, resize, theater mode and fullscreen update their placement; narrow players use compact controls. Subtitle on/off colors come from the active palette rather than legacy inline colors.
-   - Theme preference is global; Auto still resolves the palette independently for each page.
+   - Theme preference is global; Auto follows explicit page or reader themes (including LingQ), then supported background colors such as RGB and OKLCH, and finally the browser's color scheme.
    - Palette attribution: [Catppuccin](https://catppuccin.com/palette/), [MIT license](assets/CATPPUCCIN-LICENSE).
 
 2. **First-Party Offline Yomitan Dictionary & Audio Engine**
    - Site-local IndexedDB parser supporting standard Yomitan / Yomichan `.zip` files. Keep the ZIP in Files/iCloud Drive for re-import; a [shared dictionary store](docs/dictionary-storage.md) is not part of this release.
    - Offline audio pronunciation playback and pitch accent visual graphs.
    - Dictionary cross-reference links (`?query=...`, `yomichan://search?...`, `yomitan://search?...`) open the referenced definition in the current card while preserving the original sentence, paragraph and popup placement. External HTTP(S) sources open separately; executable URL schemes are rejected.
-   - Multi-word compound matching and automatic Japanese deinflection / English lemmatization.
+   - Multi-word compound matching and automatic Japanese deinflection / English lemmatization. LingQ scroll mode marks locally known phrases near the viewport, without rescanning the whole lesson or changing LingQ's vocabulary highlights.
    - One group per matching dictionary, plus a **Phrases** group if any phrase queries match. Phrase subgroups also group by source dictionary. The first matching word dictionary opens by default. The Phrases group starts collapsed; opening it shows the first source subgroup. Each entry keeps independent audio and Ask AI controls.
    - In **Settings → Dictionaries**, use **↑ / ↓** to sort installed dictionaries and the virtual Phrases group together. Phrase subgroups inherit the same dictionary order. Priority is shared between sites in the same browser profile and matches dictionaries by normalized title and author, not import ID or revision. The dialog preserves the saved positions of dictionaries missing from the current site; the lookup card shows only groups with matches. Dictionary files remain site-local.
 

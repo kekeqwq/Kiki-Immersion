@@ -622,340 +622,236 @@
   // 6. LingQ Reader Phrase Scanner & Wavy Highlighter
   // -------------------------------------------------------------
   function initLingQPhraseScanner() {
-    if (!window.location.hostname.includes("lingq.com")) return;
+    const sentenceSelector = ".reader-sentence, .sentence";
+    const wordSelector = ".sentence-item, [data-word-id]";
+    const knownPhrases = new Map();
+    const tracked = new Set();
+    const nearby = new Set();
+    const scanned = new WeakMap();
+    const marks = new WeakMap();
+    let dictionaryId = null;
+    let epoch = 0;
+    let enabled = false;
+    let busy = false, rerun = false, timer;
+    let needsCollect = true;
 
-    const phraseCache = new Map();
-    let isScanning = false;
-    let scanPending = false;
-    let lastScannedFingerprint = "";
+    const style = document.createElement("style");
+    style.id = "kiki-lingq-phrase-styles";
+    style.textContent = `
+      .kiki-lingq-phrase-word {
+        text-decoration-line: underline !important;
+        text-decoration-style: wavy !important;
+        text-decoration-color: var(--kiki-mauve, #8839ef) !important;
+        text-decoration-thickness: 0.075em !important;
+        text-decoration-skip-ink: none !important;
+        text-underline-offset: 0.16em !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(style);
 
-    // Map: wordId -> { phrase: string, isLast: boolean, el: HTMLElement }
-    const wordMetaMap = new Map();
-
-    const WAVE_DARK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 6'%3E%3Cpath d='M 0 3 Q 5 0.5 10 3 T 20 3' fill='none' stroke='%23c6a0f6' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")`;
-    const WAVE_LIGHT = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 6'%3E%3Cpath d='M 0 3 Q 5 0.5 10 3 T 20 3' fill='none' stroke='%238839ef' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E")`;
-
-    function injectPhraseStyles() {
-      if (document.getElementById("kiki-lingq-phrase-styles")) return;
-      const style = document.createElement("style");
-      style.id = "kiki-lingq-phrase-styles";
-      style.textContent = `
-        :root {
-          --kiki-phrase-wave: ${WAVE_LIGHT};
-        }
-        @media (prefers-color-scheme: dark) {
-          :root {
-            --kiki-phrase-wave: ${WAVE_DARK};
+    let io, scrollRoot;
+    function findScrollRoot() {
+      for (let el = document.querySelector(".reader-body"); el && el !== document.body; el = el.parentElement) {
+        if (/^(auto|scroll)$/.test(getComputedStyle(el).overflowY)) return el;
+      }
+      return null;
+    }
+    function collect() {
+      const root = findScrollRoot();
+      if (!io || root !== scrollRoot) {
+        io?.disconnect();
+        tracked.clear();
+        nearby.clear();
+        scrollRoot = root;
+        io = new IntersectionObserver(entries => {
+          for (const entry of entries) {
+            if (!tracked.has(entry.target)) continue;
+            if (entry.isIntersecting) nearby.add(entry.target);
+            else nearby.delete(entry.target);
           }
-        }
-        html[data-kiki-theme="dark"] {
-          --kiki-phrase-wave: ${WAVE_DARK} !important;
-        }
-        html[data-kiki-theme="light"] {
-          --kiki-phrase-wave: ${WAVE_LIGHT} !important;
-        }
-        .kiki-phrase-word {
-          position: relative !important;
-          cursor: pointer !important;
-        }
-        .kiki-phrase-word::after {
-          content: "" !important;
-          position: absolute !important;
-          left: 0 !important;
-          right: 0 !important;
-          bottom: -2.5px !important;
-          height: 6px !important;
-          background-image: var(--kiki-phrase-wave) !important;
-          background-repeat: repeat-x !important;
-          background-size: 10px 6px !important;
-          background-position: left bottom !important;
-          pointer-events: none !important;
-          z-index: 12 !important;
-          transition: filter 0.15s ease !important;
-        }
-        .kiki-phrase-word:not(.kiki-phrase-last)::after {
-          right: -0.32em !important;
-        }
-        .kiki-phrase-word:hover::after,
-        .kiki-phrase-hover::after {
-          filter: drop-shadow(0 0 2.5px var(--kiki-mauve)) !important;
-        }
-      `;
-      (document.head || document.documentElement).appendChild(style);
-    }
-
-    function updateThemeColor() {
-      try {
-        const isDark = typeof getResolvedTheme === "function"
-          ? getResolvedTheme() === "dark"
-          : document.documentElement?.getAttribute("data-kiki-theme") === "dark";
-        const wave = isDark ? WAVE_DARK : WAVE_LIGHT;
-        document.documentElement.style.setProperty("--kiki-phrase-wave", wave);
-      } catch {}
-    }
-
-    function onPhraseEnter(e) {
-      const p = e.currentTarget?.getAttribute("data-kiki-phrase");
-      if (p) {
-        document.querySelectorAll(`[data-kiki-phrase="${CSS.escape(p)}"]`).forEach(item => {
-          item.classList.add("kiki-phrase-hover");
-        });
+          schedule();
+        }, {root, rootMargin: "320px 0px"});
+      }
+      const current = new Set(document.querySelectorAll(sentenceSelector));
+      for (const el of tracked) {
+        if (current.has(el)) continue;
+        io.unobserve(el);
+        tracked.delete(el);
+        nearby.delete(el);
+      }
+      for (const el of current) {
+        if (tracked.has(el)) continue;
+        tracked.add(el);
+        io.observe(el);
       }
     }
 
-    function onPhraseLeave() {
-      document.querySelectorAll(".kiki-phrase-hover").forEach(item => {
-        item.classList.remove("kiki-phrase-hover");
+    function clearWord(word) {
+      marks.delete(word);
+      word.classList.remove("kiki-lingq-phrase-word");
+      if (word.hasAttribute("data-kiki-phrase")) word.removeAttribute("data-kiki-phrase");
+    }
+    function paintWord(word, phrase) {
+      marks.set(word, phrase);
+      word.classList.add("kiki-lingq-phrase-word");
+      if (word.getAttribute("data-kiki-phrase") !== phrase) word.setAttribute("data-kiki-phrase", phrase);
+    }
+    function clearSentence(sentence) {
+      scanned.delete(sentence);
+      sentence.querySelectorAll(".kiki-lingq-phrase-word, [data-kiki-phrase]").forEach(clearWord);
+    }
+
+    function snapshot(sentence) {
+      const words = [...sentence.querySelectorAll(wordSelector)].filter((el) => {
+        return el.closest(sentenceSelector) === sentence && !el.parentElement.closest(wordSelector);
       });
+      const labels = words.map(word => word.textContent.trim());
+      return { words, labels, key: JSON.stringify([sentence.textContent, labels]) };
     }
 
-    // Continuous enforcer: runs in < 0.05ms, firmly restoring phrase marks on any React re-render
-    function enforcePhraseMarks() {
-      if (wordMetaMap.size === 0) return;
-      for (const [id, meta] of wordMetaMap.entries()) {
-        const el = document.getElementById(id) || (meta.el && meta.el.isConnected ? meta.el : null);
-        if (!el) continue;
-        if (!el.classList.contains("kiki-phrase-word")) {
-          el.classList.add("kiki-phrase-word");
-        }
-        if (meta.isLast) {
-          if (!el.classList.contains("kiki-phrase-last")) el.classList.add("kiki-phrase-last");
-        } else {
-          if (el.classList.contains("kiki-phrase-last")) el.classList.remove("kiki-phrase-last");
-        }
-        if (el.getAttribute("data-kiki-phrase") !== meta.phrase) {
-          el.setAttribute("data-kiki-phrase", meta.phrase);
-          el.setAttribute("title", `✦ Phrase: ${meta.phrase}`);
-        }
-        if (!el.__kikiPhraseBound) {
-          el.__kikiPhraseBound = true;
-          el.addEventListener("pointerenter", onPhraseEnter, { passive: true });
-          el.addEventListener("pointerleave", onPhraseLeave, { passive: true });
+    function makeCandidates({words, labels}) {
+      const gaps = [];
+      const range = document.createRange();
+      for (let i = 1; i < words.length; i++) {
+        range.setStartAfter(words[i - 1]);
+        range.setEndBefore(words[i]);
+        gaps[i] = /[.!?;,:…\n\r]/.test(range.toString());
+      }
+      const result = [];
+      for (let len = Math.min(5, words.length); len >= 2; len--) {
+        for (let start = 0; start + len <= words.length; start++) {
+          if (gaps.slice(start + 1, start + len).some(Boolean)) continue;
+          const terms = labels.slice(start, start + len);
+          if (!terms.every(term => term && /[\p{L}\p{N}]/u.test(term))) continue;
+          const text = terms.join(" ").toLowerCase();
+          if (text.length >= 3 && /\p{L}/u.test(text)) result.push({start, len, text});
         }
       }
+      return result;
     }
 
-    async function checkPhraseInDict(phraseText) {
-      const lower = phraseText.toLowerCase().trim();
-      if (phraseCache.has(lower)) return phraseCache.get(lower);
-
-      if (!window.localSearch || typeof window.localSearch.search !== "function") {
-        return false;
+    async function scanSentence(sentence, generation) {
+      if (!nearby.has(sentence) || !sentence.isConnected) return;
+      const data = snapshot(sentence);
+      const previous = scanned.get(sentence);
+      if (previous?.key === data.key && previous.words.every((word, i) => word === data.words[i])) return;
+      if (previous) clearSentence(sentence);
+      const candidates = makeCandidates(data);
+      const queue = [...new Set(candidates.map(candidate => candidate.text))].filter(term => !knownPhrases.has(term));
+      let index = 0;
+      const active = () => generation === epoch && sentence.isConnected && nearby.has(sentence);
+      async function check() {
+        while (index < queue.length && active()) {
+          const text = queue[index++];
+          try {
+            const match = await localSearch.hasExactPhrase(text);
+            if (generation !== epoch) return;
+            knownPhrases.set(text, match);
+            if (knownPhrases.size > 12000) knownPhrases.delete(knownPhrases.keys().next().value);
+          } catch {}
+        }
       }
-
-      try {
-        const res = await window.localSearch.search(phraseText);
-        const hasMatch = Array.isArray(res) && res.some(r => {
-          const rTerm = (r.term || "").toLowerCase().trim();
-          const rExpr = (r.expression || "").toLowerCase().trim();
-          return rTerm === lower || rExpr === lower;
-        });
-        phraseCache.set(lower, hasMatch);
-        return hasMatch;
-      } catch {
-        return false;
-      }
-    }
-
-    async function scanLingQPhrases() {
-      if (isScanning) {
-        scanPending = true;
+      if (queue.length) await Promise.all(Array.from({length: Math.min(4, queue.length)}, check));
+      if (!active()) return;
+      const latest = snapshot(sentence);
+      if (latest.key !== data.key || !data.words.every((word, i) => word === latest.words[i])) {
+        schedule();
         return;
       }
-      isScanning = true;
-      scanPending = false;
+      // Candidates are ordered longest first and then left to right. Use
+      // actual word nodes, not vocabulary IDs (which repeat across sentences).
+      const used = new Set();
+      for (const { text, start, len } of candidates) {
+        if (!knownPhrases.get(text)) continue;
+        const words = data.words.slice(start, start + len);
+        if (words.some(word => used.has(word))) continue;
+        for (const word of words) {
+          used.add(word);
+          paintWord(word, text);
+        }
+      }
+      scanned.set(sentence, data);
+    }
 
+    async function scanNearby() {
+      timer = null;
+      if (busy) { rerun = true; return; }
+      if (needsCollect) {
+        needsCollect = false;
+        collect();
+      }
+      if (!enabled) return;
+      busy = true;
+      const generation = epoch;
       try {
-        injectPhraseStyles();
-        updateThemeColor();
-
-        const sentences = Array.from(document.querySelectorAll(".sentence"));
-        if (!sentences.length) {
-          enforcePhraseMarks();
-          return;
+        // Near-viewport work only. Scroll can move the queue while IDB is
+        // in flight; newly visible sentences are picked up on the next pass.
+        for (const sentence of nearby) {
+          if (generation !== epoch) break;
+          await scanSentence(sentence, generation);
         }
-
-        // Fingerprint reader content
-        const currentFingerprint = sentences.map(s => s.id + ":" + s.textContent.trim()).join("|");
-        if (currentFingerprint === lastScannedFingerprint) {
-          // Content unchanged: synchronously enforce existing phrase marks
-          enforcePhraseMarks();
-          return;
-        }
-
-        const candidateMap = new Map();
-
-        sentences.forEach(s => {
-          const words = Array.from(s.querySelectorAll(".sentence-item"));
-          if (words.length < 2) return;
-
-          // Break words into contiguous segments unbroken by terminal punctuation
-          const segments = [];
-          let currentSegment = [words[0]];
-
-          for (let i = 0; i < words.length - 1; i++) {
-            const w1 = words[i];
-            const w2 = words[i + 1];
-            let hasDelim = false;
-            let curr = w1.nextSibling;
-            while (curr && curr !== w2) {
-              const txt = curr.textContent || "";
-              if (/[.!?;\n\r]/.test(txt)) {
-                hasDelim = true;
-                break;
-              }
-              curr = curr.nextSibling;
-            }
-            if (hasDelim) {
-              if (currentSegment.length >= 2) segments.push(currentSegment);
-              currentSegment = [w2];
-            } else {
-              currentSegment.push(w2);
-            }
-          }
-          if (currentSegment.length >= 2) segments.push(currentSegment);
-
-          // Generate candidate n-grams (length 5 down to 2)
-          segments.forEach(seg => {
-            const N = seg.length;
-            for (let len = Math.min(5, N); len >= 2; len--) {
-              for (let start = 0; start <= N - len; start++) {
-                const sliceEls = seg.slice(start, start + len);
-                const phrase = sliceEls.map(el => (el.textContent || "").trim()).join(" ").toLowerCase();
-                if (phrase.length >= 3 && !/^[0-9\s.,'"`-]+$/.test(phrase)) {
-                  if (!candidateMap.has(phrase)) candidateMap.set(phrase, []);
-                  candidateMap.get(phrase).push({
-                    sentence: s,
-                    startIdx: start,
-                    endIdx: start + len - 1,
-                    len,
-                    els: sliceEls
-                  });
-                }
-              }
-            }
-          });
-        });
-
-        // Batch query un-cached candidates
-        const uniquePhrases = Array.from(candidateMap.keys());
-        const toQuery = uniquePhrases.filter(p => !phraseCache.has(p));
-        if (toQuery.length > 0) {
-          const promises = toQuery.map(p => checkPhraseInDict(p));
-          await Promise.all(promises);
-        }
-
-        // Collect matches
-        const matches = [];
-        uniquePhrases.forEach(p => {
-          if (phraseCache.get(p)) {
-            const occs = candidateMap.get(p) || [];
-            occs.forEach(occ => {
-              matches.push({ phrase: p, ...occ });
-            });
-          }
-        });
-
-        // Sort matches by length (descending) to prefer longer phrases greedily
-        matches.sort((a, b) => b.len - a.len);
-
-        const usedWords = new Set();
-        const finalMatches = [];
-
-        matches.forEach(m => {
-          const conflict = m.els.some(el => usedWords.has(el));
-          if (!conflict) {
-            m.els.forEach(el => usedWords.add(el));
-            finalMatches.push(m);
-          }
-        });
-
-        // Reset and populate wordMetaMap
-        wordMetaMap.clear();
-        let fallbackIdCounter = 0;
-
-        finalMatches.forEach(m => {
-          const totalEls = m.els.length;
-          m.els.forEach((el, idx) => {
-            let id = el.id;
-            if (!id) {
-              id = "kiki-w-" + (++fallbackIdCounter);
-              el.id = id;
-            }
-            const isLast = (idx === totalEls - 1);
-            wordMetaMap.set(id, {
-              phrase: m.phrase,
-              isLast,
-              el
-            });
-          });
-        });
-
-        // Lock in phrase marks immediately
-        enforcePhraseMarks();
-
-        lastScannedFingerprint = currentFingerprint;
-      } catch (err) {
-        console.warn("[Kiki] LingQ phrase scan error:", err);
+      } catch (error) {
+        console.warn("[Kiki] LingQ phrase scan error:", error);
       } finally {
-        isScanning = false;
-        if (scanPending) {
-          scanPending = false;
-          scheduleScan();
-        }
+        busy = false;
+        if (rerun) { rerun = false; schedule(); }
       }
     }
 
-    let scanTimer = null;
-    function scheduleScan(delay = 180) {
-      clearTimeout(scanTimer);
-      scanTimer = setTimeout(scanLingQPhrases, delay);
+    function schedule() {
+      if (timer == null) timer = setTimeout(scanNearby, 45);
     }
 
-    // 1. Observe reader container and DOM mutations for non-refresh SPA page turns
-    const observer = new MutationObserver((mutations) => {
-      // Synchronously lock phrase marks onto DOM elements
-      enforcePhraseMarks();
-
-      let shouldRescan = false;
-      for (const m of mutations) {
-        if (m.type === "childList" && (m.addedNodes.length > 0 || m.removedNodes.length > 0)) {
-          shouldRescan = true;
-          break;
+    const observer = new MutationObserver(changes => {
+      for (const change of changes) {
+        const target = change.target.nodeType === Node.ELEMENT_NODE ? change.target : change.target.parentElement;
+        const sentence = target?.closest(sentenceSelector);
+        if (change.type === "attributes") {
+          const phrase = marks.get(target);
+          if (phrase && (!target.classList.contains("kiki-lingq-phrase-word") ||
+              target.getAttribute("data-kiki-phrase") !== phrase)) paintWord(target, phrase);
+          continue;
+        }
+        if (sentence) {
+          if (scanned.has(sentence)) {
+            const previous = scanned.get(sentence);
+            const current = snapshot(sentence);
+            if (previous.key !== current.key || !previous.words.every((word, i) => word === current.words[i])) {
+              clearSentence(sentence);
+            }
+          }
+          schedule();
+        }
+        if (change.type === "childList") {
+          const hasSentences = node => node.nodeType === Node.ELEMENT_NODE &&
+            (node.matches(sentenceSelector) || node.querySelector(sentenceSelector));
+          if ([...change.addedNodes, ...change.removedNodes].some(hasSentences)) {
+            needsCollect = true;
+            schedule();
+          }
         }
       }
-      if (shouldRescan) scheduleScan(120);
     });
-
     observer.observe(document.body || document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["class"]
+      childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ["class", "data-kiki-phrase"]
     });
 
-    // 2. Navigation & keyboard listeners for page turning
-    window.addEventListener("popstate", () => scheduleScan(200));
-    window.addEventListener("keydown", (e) => {
-      if (["ArrowRight", "ArrowLeft", "PageDown", "PageUp", "Space"].includes(e.key)) {
-        scheduleScan(300);
-      }
-    }, { capture: true, passive: true });
-
-    // 3. Theme change listener
-    window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", updateThemeColor);
-
-    // Initial scan with retry until localSearch is ready
-    let initRetries = 0;
-    function tryInitialScan() {
-      if (window.localSearch && typeof window.localSearch.search === "function") {
-        scheduleScan(100);
-      } else if (initRetries < 25) {
-        initRetries++;
-        setTimeout(tryInitialScan, 300);
-      }
+    async function refreshDictionaries() {
+      try {
+        const dicts = (await localDB.getDictionaries()).filter(dict => dict.enabled);
+        const id = JSON.stringify(dicts.map(dict => [dict.id, dict.termCount]));
+        if (id === dictionaryId) return;
+        dictionaryId = id;
+        enabled = dicts.length > 0;
+        epoch++;
+        knownPhrases.clear();
+        for (const sentence of tracked) clearSentence(sentence);
+        schedule();
+      } catch {}
     }
-    tryInitialScan();
+    window.addEventListener("kiki:dictionary-change", refreshDictionaries);
+    refreshDictionaries();
+    schedule();
   }
 
   // Auto-initialize LingQ phrase scanner if on lingq.com
