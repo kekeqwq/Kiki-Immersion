@@ -5,6 +5,8 @@ const vm = require('node:vm');
 const storageSource = fs.readFileSync('modules/settings.js', 'utf8');
 const core = fs.readFileSync('modules/core.js', 'utf8');
 const ai = fs.readFileSync('modules/ai.js', 'utf8');
+const loader = fs.readFileSync('scripts/loader.template.js', 'utf8');
+const resolveManagerStorage = vm.runInNewContext('(' + loader.slice(loader.indexOf('function resolveManagerStorage'), loader.indexOf('\n  // Only public player')) + ')');
 const configSource = core.slice(core.indexOf('  const AI_MODES'), core.indexOf('  async function refreshGlobalSettings'));
 const requestSource = ai.slice(ai.indexOf('  function normalizeAiBase'), ai.indexOf('  async function streamChat'));
 const storage = new Map(), requests = [];
@@ -22,9 +24,9 @@ function pageStorage() {
   const values = new Map([['kiki_ai_key', 'discard legacy key'], ['kiki_mod_ai', 'old cache'], ['website-session', 'keep']]);
   return { get length() { return values.size; }, key: i => [...values.keys()][i], removeItem: k => values.delete(k), getItem: k => values.get(k) };
 }
-async function openTab(origin) {
+async function openTab(origin, manager = resolveManagerStorage(gm)) {
   const window = { localStorage: pageStorage(), sessionStorage: pageStorage(), indexedDB: { deleteDatabase() { throw Error('must not delete'); } } };
-  const tab = vm.createContext({ window, gm, location: new URL(origin), URL, setTimeout, clearTimeout, AbortController,
+  const tab = vm.createContext({ window, gm: manager, location: new URL(origin), URL, setTimeout, clearTimeout, AbortController,
     fetch: async (url, init) => { requests.push({ url, init }); return { ok: true }; } });
   const settings = await vm.runInContext(`(async () => {${storageSource}\n${configSource}\n${requestSource}
     return {prefs, getAiConfig, saveAiConfig, loadSettings, storeSettings, async ping() {
@@ -63,6 +65,26 @@ function check(ok, label) { assert.ok(ok, label); console.log('PASS', label); ch
   await assert.rejects(reopened.storeSettings({ theme: 'dark' }), /mock write failure/);
   check(reopened.prefs.theme === 'light', 'Failed write does not report/reflect a successful save');
   blocked = false;
+  const legacy = {
+    get: (name, fallback) => structuredClone(storage.get(name) ?? fallback),
+    set: (name, value) => storage.set(name, structuredClone(value))
+  };
+  const legacyTab = await openTab('https://example.com', resolveManagerStorage({}, legacy.get, legacy.set));
+  check(legacyTab.prefs.theme === 'light' && legacyTab.getAiConfig().apiKey === key, 'Legacy manager reads the same configuration schema');
+  await legacyTab.storeSettings({theme: 'dark'});
+  await reopened.loadSettings();
+  check(reopened.prefs.theme === 'dark', 'Legacy synchronous write is visible to a fresh modern reader');
+  const bound = resolveManagerStorage({
+    flag: 'value', getValue() { return this.flag; }, setValue(_key, value) { this.flag = value; }
+  }, () => { throw Error('legacy read'); }, () => { throw Error('legacy write'); });
+  await bound.setValue('flag', 'changed');
+  check(await bound.getValue('flag') === 'changed', 'Modern API is preferred and retains its method receiver');
+  let fallbacks = 0;
+  const broken = resolveManagerStorage({ getValue: () => {}, setValue: async () => { throw Error('quota'); } }, legacy.get, () => { fallbacks++; });
+  await assert.rejects(broken.setValue('theme', 'light'), /quota/);
+  assert.throws(() => resolveManagerStorage({getValue: legacy.get}, null, legacy.set), /No userscript manager storage/);
+  check(fallbacks === 0, 'API failure is reported; no fallback or mixing incomplete APIs');
+  await reopened.storeSettings({theme: 'light'});
   await youtube.storeSettings({provider: null});
   await reopened.loadSettings();
   check(!reopened.getAiConfig().apiKey && reopened.prefs.theme === 'light', 'Provider reset does not clear other preferences');

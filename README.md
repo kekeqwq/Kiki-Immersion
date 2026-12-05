@@ -2,7 +2,7 @@
 
 > *Touch & Mouse YouTube Immersion with Yomitan Dictionary Lookup, Translucent Liquid Glass Subtitles, AI Contextual Engine & Global Settings.*
 
-![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chrome%20%7C%20Edge-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.0.0-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.0.0-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Modular%20%26%20Hot--Reload-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.0.1-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.0.1-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 
 ---
 
@@ -14,8 +14,8 @@ Install the loader with a userscript manager. This is the only supported install
 
 - **Safari (iOS / iPadOS / macOS via Userscripts extension)**:  
   Tap or open the link above in Safari. The **Userscripts** extension panel will automatically detect the script and prompt an **Install** button. Tap **Install** to finish.
-- **Chrome / Brave / Edge (via Tampermonkey / Violentmonkey)**:  
-  Clicking the link will automatically open Tampermonkey's native installer interface. Click **Install** to finish.
+- **Chrome / Brave / Edge:** install with Tampermonkey, enable **Allow User Scripts** in the extension details if prompted, and grant access to the websites you want Kiki on. Other compatible managers must allow isolated DOM injection and persistent GM storage.
+- **Firefox:** use Tampermonkey or Violentmonkey in its default isolated/content context. Do not force page-world injection. The Firefox path is based on the managers’ supported APIs; the browser smoke test below covers Chromium.
 
 **Upgrading to 2.0:** Remove or replace the previous Kiki script instead of running both, and grant storage permissions if prompted. Keep the installed filename stable in Safari Userscripts; it uses the filename to namespace settings. The loader ships with the engine and updates through the userscript manager. It does not fetch or evaluate executable modules from website storage.
 
@@ -23,7 +23,7 @@ Install the loader with a userscript manager. This is the only supported install
 
 Open Kiki → **AI Context** on a trusted page, enter your endpoint, model, and API key, then select **Save AI Config**. The key field is blank after saving; leave it blank to keep the stored key. Changing the endpoint requires entering the key again. Use HTTPS (HTTP is allowed for loopback), and an endpoint that permits browser CORS requests.
 
-On **one device, in one Safari profile, with the same installed script**, AI settings, theme and lookup preferences are shared across sites through the manager's `GM.getValue` / `GM.setValue`. They survive normal browser restarts and are not tied to any site's data. This is not iCloud sync or Keychain: the key is stored unencrypted by Kiki in the extension's storage, and removing that storage can erase it. An unsaved key is temporarily present in the input while you type; configure it on a site you trust. Saved keys aren't put into page storage, page-world messages, or back into the settings field.
+On **one device, in one browser profile, with the same manager and installed script**, AI settings, theme and lookup preferences are shared across sites. The loader uses `GM.getValue` / `GM.setValue` or the older `GM_getValue` / `GM_setValue` pair; it does not fall back to website storage. Updating 2.0 in place keeps settings. This is not synchronization between browsers, managers, profiles, or devices, and it is not Keychain: the key is stored unencrypted by Kiki in the extension's storage, and removing that storage can erase it. An unsaved key is temporarily present in the input while you type; configure it on a site you trust. Saved keys aren't put into page storage, page-world messages, or back into the settings field.
 
 **No migration.** Kiki removes legacy website configuration and module caches when each site is visited with the updated loader. You'll need to set up AI and your preferred lookup shortcut again, once. It doesn't delete imported dictionaries or unrelated website data. **About & Updates → Reset Global Settings** is separate from **Clear This Site’s Dictionaries**.
 
@@ -142,7 +142,7 @@ Run `python3 scripts/bundle.py` after changing module sources or the loader temp
 node scripts/test_global_settings.js
 ```
 
-Exercises the production storage and AI configuration functions across isolated test origins backed by one mock GM store. The real Safari check used two local origins and a mock AI provider that verified the fake Bearer key. It did not access any real API key.
+Exercises both storage API variants, refusal to fall back on API failure, and shared settings and AI calls across isolated test origins. Safari Userscripts and Chromium Tampermonkey were also checked against local mock AI endpoints using dummy keys. Chromium's extension storage retained those values after a process restart; the unpacked Tampermonkey test instance required its own script-origin review after restart, so automatic reinjection wasn't verified in that setup.
 
 ## 🧪 YouTube Playback / Navigation Regression Tests
 

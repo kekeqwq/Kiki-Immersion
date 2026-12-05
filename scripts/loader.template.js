@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kiki Immersion
 // @namespace    https://github.com/kekeqwq/Kiki-Immersion
-// @version      2.0.0
+// @version      2.0.1
 // @description  Subtitle immersion and dictionary lookup with global AI settings.
 // @author       keke
 // @match        *://*/*
@@ -9,7 +9,10 @@
 // @noframes
 // @grant        GM.getValue
 // @grant        GM.setValue
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @inject-into  content
+// @sandbox      DOM
 // @updateURL    https://raw.githubusercontent.com/kekeqwq/Kiki-Immersion/main/loader.user.js
 // @downloadURL  https://raw.githubusercontent.com/kekeqwq/Kiki-Immersion/main/loader.user.js
 // ==/UserScript==
@@ -18,7 +21,26 @@
   'use strict';
   if (window !== window.top) return;
   // __KIKI_ENGINE__
-  window.__kiki_loader_version = '2.0.0';
+  window.__kiki_loader_version = '2.0.1';
+
+  // Userscripts uses the async API; other managers may expose either spelling.
+  // Pick a complete pair from one API. Never fall back to page localStorage,
+  // or to the legacy API after a failed write to the modern backend.
+  function resolveManagerStorage(modern, legacyGet, legacySet) {
+    if (typeof modern?.getValue === 'function' && typeof modern?.setValue === 'function') {
+      return {
+        getValue: async (key, fallback) => modern.getValue(key, fallback),
+        setValue: async (key, value) => modern.setValue(key, value)
+      };
+    }
+    if (typeof legacyGet === 'function' && typeof legacySet === 'function') {
+      return {
+        getValue: async (key, fallback) => legacyGet(key, fallback),
+        setValue: async (key, value) => legacySet(key, value)
+      };
+    }
+    throw Error('No userscript manager storage');
+  }
 
   // Only public player operations cross into the YouTube page world. No
   // configuration, AI requests, credentials or executable responses cross it.
@@ -127,10 +149,17 @@
     }
   }
 
-  Promise.resolve().then(() => startKikiEngine(GM, playerApi)).catch(() => {
+  Promise.resolve().then(() => {
+    const storage = resolveManagerStorage(
+      typeof GM !== 'undefined' ? GM : null,
+      typeof GM_getValue === 'function' ? GM_getValue : null,
+      typeof GM_setValue === 'function' ? GM_setValue : null
+    );
+    return startKikiEngine(storage, playerApi);
+  }).catch(() => {
     const show = () => {
       const notice = document.createElement('div');
-      notice.textContent = 'Kiki could not load extension storage or its engine. Update the loader in Userscripts.';
+      notice.textContent = 'Kiki could not load. Update the loader and allow script storage in your userscript manager.';
       notice.style.cssText = 'position:fixed;top:12px;left:12px;z-index:2147483647;padding:12px;background:#24273a;color:#cad3f5';
       document.body.append(notice);
       setTimeout(() => notice.remove(), 9000);
