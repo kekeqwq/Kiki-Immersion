@@ -1039,7 +1039,7 @@
 
     for (const group of topGroups) {
       const phrase = group.key === PHRASE_GROUP_KEY;
-      const body = sectionBody(card, group, phrase || group === dictionaries[0]);
+      const body = sectionBody(card, group, group === dictionaries[0]);
       if (phrase) {
         groupByDictionary(group.entries).forEach((child, i) => {
           const nested = sectionBody(body, child, i === 0, true);

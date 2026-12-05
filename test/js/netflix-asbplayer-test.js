@@ -274,7 +274,9 @@
     check(groups().length === 3 && [wordGroup, nextWordGroup].map(labelOf).join() === 'Alpha,Beta' && phraseGroup.dataset.lookupKind === 'phrase', 'Top-level groups are one per matching dictionary plus the virtual phrase group');
     check([firstPhrase, nextPhrase].map(labelOf).join() === 'Alpha,Beta' && phraseResult.querySelector('.kiki-card-term').textContent === 'keep your distance', 'Phrase results are grouped by each source dictionary');
     check(wordResult.querySelector('.kiki-card-ai-switch-btn') && phraseResult.querySelector('.kiki-card-ai-switch-btn'), 'Word and phrase each have an independent Ask AI button');
-    check(wordToggle.getAttribute('aria-expanded') === 'true' && phraseToggle.getAttribute('aria-expanded') === 'true' && !firstPhrase.querySelector('.kiki-lookup-group-content').hidden, 'First dictionary, phrase group, and first phrase dictionary are expanded by default');
+    check(wordToggle.getAttribute('aria-expanded') === 'true' && phraseToggle.getAttribute('aria-expanded') === 'false' && phraseBody.hidden, 'First dictionary opens while the top-level phrase group starts collapsed');
+    phraseToggle.click();
+    check(!phraseBody.hidden && !firstPhrase.querySelector('.kiki-lookup-group-content').hidden, 'Opening phrases reveals the first source dictionary without another click');
     check(nextWordGroup.querySelector('.kiki-lookup-group-content').hidden && nextPhrase.querySelector('.kiki-lookup-group-content').hidden, 'Later dictionary groups and phrase subgroups start collapsed');
     wordToggle.click();
     check(wordBody.hidden && !phraseBody.hidden && wordToggle.getAttribute('aria-expanded') === 'false', 'Collapsing the word section leaves phrases expanded');
@@ -319,11 +321,12 @@
     beta.querySelector('[data-delta="-1"]').click();
     await wait();
     check(fixtureSettings.get('kiki.settings.v2.dictionaryGroupOrder').map(row => row.title || row.key).join() === 'phrases,Beta,Alpha', 'Move buttons persist the combined dictionary and phrase order to global GM settings');
-    check(groups()[0].dataset.lookupKind === 'phrase' && groups().slice(1).map(labelOf).join() === 'Beta,Alpha', 'Changing settings also reorders the open lookup card');
+    check(groups()[0].dataset.lookupKind === 'phrase' && groups().slice(1).map(labelOf).join() === 'Beta,Alpha' && groups()[0].querySelector('.kiki-lookup-group-content').hidden && !groups()[1].querySelector('.kiki-lookup-group-content').hidden, 'Reordering phrases first leaves them collapsed and opens the first word dictionary');
     check([...groups()[0].querySelectorAll('.kiki-lookup-subgroup')].map(labelOf).join() === 'Beta,Alpha' && groups()[2].querySelector('.kiki-lookup-group-content').hidden, 'Phrase subgroups inherit dictionary priority and only the first dictionary opens');
     localDB.getDictionaries = getDicts;
     hideSettingsModal();
     card().querySelector('[data-lookup-kind="word"] .kiki-lookup-group-toggle').click();
+    card().querySelector('[data-lookup-kind="phrase"] .kiki-lookup-group-toggle').click();
     card().querySelector('[data-lookup-kind="phrase"] .kiki-card-ai-switch-btn').click();
     await wait();
     check(STATE.lookupWord === 'keep your distance' && prompt().includes('keep your distance'), 'Phrase Ask AI explicitly targets the phrase');
@@ -341,6 +344,8 @@
     gesture('distance');
     await wait();
     check(groups().length === 1 && groups()[0].dataset.lookupKind === 'phrase' && labelOf(groups()[0].querySelector('.kiki-lookup-subgroup')) === 'Alpha', 'Phrase-only lookup shows the virtual group and its matching source without empty word groups');
+    check(groups()[0].querySelector('.kiki-lookup-group-content').hidden, 'Phrase-only lookup also starts collapsed');
+    groups()[0].querySelector('.kiki-lookup-group-toggle').click();
     check(card().querySelector('.kiki-card-term').textContent === 'redirected', 'Phrase query provenance survives redirection to a one-word headword');
     closeLookup();
     await wait(650);

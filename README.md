@@ -2,7 +2,7 @@
 
 > *Touch & Mouse YouTube Immersion with Yomitan Dictionary Lookup, Translucent Liquid Glass Subtitles, AI Contextual Engine & Global Settings.*
 
-![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.1.0-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.1.0-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.1.1-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.1.1-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 
 ---
 
@@ -102,7 +102,7 @@ Kiki Immersion features a touch-first design built specifically for iPad, tablet
    - Offline audio pronunciation playback and pitch accent visual graphs.
    - Dictionary cross-reference links (`?query=...`, `yomichan://search?...`, `yomitan://search?...`) open the referenced definition in the current card while preserving the original sentence, paragraph and popup placement. External HTTP(S) sources open separately; executable URL schemes are rejected.
    - Multi-word compound matching and automatic Japanese deinflection / English lemmatization.
-   - One group per matching dictionary, plus a **Phrases** group if any phrase queries match. Phrase subgroups also group by source dictionary. The first matching dictionary, the Phrases group, and its first source subgroup open by default. Each entry keeps independent audio and Ask AI controls.
+   - One group per matching dictionary, plus a **Phrases** group if any phrase queries match. Phrase subgroups also group by source dictionary. The first matching word dictionary opens by default. The Phrases group starts collapsed; opening it shows the first source subgroup. Each entry keeps independent audio and Ask AI controls.
    - In **Settings → Dictionaries**, use **↑ / ↓** to sort installed dictionaries and the virtual Phrases group together. Phrase subgroups inherit the same dictionary order. Priority is shared between sites in the same browser profile and matches dictionaries by normalized title and author, not import ID or revision. The dialog preserves the saved positions of dictionaries missing from the current site; the lookup card shows only groups with matches. Dictionary files remain site-local.
 
 3. **Contextual AI Explanations & Multi-Turn Chat**

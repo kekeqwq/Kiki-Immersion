@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kiki Immersion
 // @namespace    https://github.com/kekeqwq/Kiki-Immersion
-// @version      2.1.0
+// @version      2.1.1
 // @description  Subtitle immersion and dictionary lookup with global AI settings.
 // @author       keke
 // @match        *://*/*
@@ -377,10 +377,10 @@ await loadSettings(); // fail closed; never silently fall back to page storage
 ;
 // =============================================================
 // Kiki Immersion - Core Module (State, Config, Styles, Utilities)
-// Version: 2.1.0
+// Version: 2.1.1
 // =============================================================
 
-  window.__kiki_engine_version = "2.1.0";
+  window.__kiki_engine_version = "2.1.1";
 
   let savedPot = "";
   try {
@@ -420,7 +420,7 @@ await loadSettings(); // fail closed; never silently fall back to page storage
     capturedLastUrl: window.__kiki_capturedUrl || "",
     capturedBody: window.__kiki_capturedBody || "",
     capturedVideoId: "",
-    engineVersion: "2.1.0"
+    engineVersion: "2.1.1"
   };
 
   // -------------------------------------------------------------
@@ -5961,7 +5961,7 @@ window.KikiAudioEngine = KikiAudioEngine;
 
     for (const group of topGroups) {
       const phrase = group.key === PHRASE_GROUP_KEY;
-      const body = sectionBody(card, group, phrase || group === dictionaries[0]);
+      const body = sectionBody(card, group, group === dictionaries[0]);
       if (phrase) {
         groupByDictionary(group.entries).forEach((child, i) => {
           const nested = sectionBody(body, child, i === 0, true);
@@ -10078,7 +10078,7 @@ window.KikiAudioEngine = KikiAudioEngine;
 })();
 }
 
-  window.__kiki_loader_version = '2.1.0';
+  window.__kiki_loader_version = '2.1.1';
 
   // Userscripts uses the async API; other managers may expose either spelling.
   // Pick a complete pair from one API. Never fall back to page localStorage,
