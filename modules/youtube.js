@@ -1,6 +1,6 @@
 // =============================================================
 // Kiki Immersion - YouTube Adapter & Subtitle Pipeline
-// Version: 1.4.3
+// Version: 2.1.3
 // =============================================================
 
 (() => {
@@ -18,7 +18,10 @@
   let lastPoToken = STATE?.lastPoToken || "";
   let selfFetching = 0;
   let videoGeneration = 0;
+  let customCaptionSource = false;
   let transcriptPanelVideoId = "";
+  let requestedTranscriptFor = "";
+  let initialTranscriptRows = null; // Unowned legacy panel before this video's first request.
   let staleNativeCaptionText = "";
   const staleTrackSignatures = new WeakMap();
   const trackSignature = track => {
@@ -84,12 +87,22 @@
     }
   }
 
+  function wireMatchesTrack(url, track = STATE.activeTrack) {
+    if (!track?.languageCode) return true;
+    try {
+      const params = new URL(url, location.href).searchParams;
+      const lang = params.get("lang");
+      return (!lang || lang === track.languageCode) &&
+        (params.get("kind") === "asr") === (track.kind === "asr") && !params.get("tlang");
+    } catch { return false; }
+  }
+
   function onCapturedWireBody(body, url) {
     if (!body || body.trim().length < 20) return;
-    noteTimedtextUrl(url);
     let urlVid = "";
     try { urlVid = new URL(url, location.href).searchParams.get("v") || ""; } catch {}
-    if (!urlVid || urlVid !== currentVideoId()) return;
+    if (!urlVid || urlVid !== currentVideoId() || !wireMatchesTrack(url)) return;
+    noteTimedtextUrl(url);
     capturedVideoId = urlVid;
     capturedBody = body;
     capturedLastUrl = url;
@@ -99,6 +112,7 @@
       STATE.capturedVideoId = capturedVideoId;
     }
 
+    if (STATE.captionSource === "transcript") return;
     const curVid = currentVideoId();
     if (!capturedVideoId || capturedVideoId === curVid) {
       const cues = parseAny(body);
@@ -697,67 +711,49 @@
   // -------------------------------------------------------------
   // 8. Caption Parsing, Single-Line Reconstruction & DOM Observer
   // -------------------------------------------------------------
-  function flattenWords(json) {
-    const words = [];
-    for (const ev of json.events || []) {
-      if (ev.aAppend === 1 && ev.segs) {
-        const last = words[words.length - 1];
-        const extra = ev.segs.map((s) => s.utf8 || "").join("");
-        if (last) last.text += extra;
-        continue;
-      }
-      if (!ev.segs || ev.tStartMs == null) continue;
-      for (const seg of ev.segs) {
-        const raw = (seg.utf8 || "").replace(/\n/g, " ");
-        if (!raw) continue;
-        words.push({
-          start: ev.tStartMs + (seg.tOffsetMs || 0),
-          text: raw
-        });
-      }
+  function joinTimedSegments(segments) {
+    let text = "", previous;
+    for (const seg of segments || []) {
+      const part = String(seg.utf8 || "");
+      if (!part) continue;
+      const sameInstant = previous?.tOffsetMs != null && previous.tOffsetMs === seg.tOffsetMs;
+      // Timed word segments do not always carry their own leading space.
+      // Do not split a word across styling fragments, contractions, or CJK.
+      const latinEdge = /[\p{Script=Latin}\d]$/u.test(text) && /^[\p{Script=Latin}\d]/u.test(part);
+      const afterPunctuation = /[,.!?;:]$/.test(text) && /^\p{Script=Latin}/u.test(part);
+      const styleOnly = previous?.tOffsetMs == null && seg.tOffsetMs == null && seg.pPenId != null && previous?.pPenId !== seg.pPenId;
+      if (!sameInstant && !styleOnly && (latinEdge || afterPunctuation)) text += " ";
+      text += part;
+      previous = seg;
     }
-    for (let i = 0; i < words.length; i++) {
-      const n = words[i + 1];
-      words[i].end = n ? n.start : words[i].start + 800;
-    }
-    return words;
-  }
-
-  function wordsToLines(words) {
-    const cues = [];
-    let buf = [];
-    const flush = () => {
-      if (!buf.length) return;
-      const text = buf.map((w) => w.text).join("").replace(/\s+/g, " ").trim();
-      if (text) {
-        cues.push({
-          start: buf[0].start,
-          end: Math.max(buf[buf.length - 1].end, buf[0].start + 800),
-          text
-        });
-      }
-      buf = [];
-    };
-    const endPunct = /[.!?…。！？]$/;
-    for (const w of words) {
-      if (!buf.length) { buf.push(w); continue; }
-      const prev = buf[buf.length - 1];
-      const gap = w.start - prev.end;
-      const dur = w.end - buf[0].start;
-      const len = buf.reduce((n, x) => n + x.text.length, 0) + w.text.length;
-      const prevText = buf.map((x) => x.text).join("").trim();
-      if (gap > 900 || dur > 5200 || len > 92 || endPunct.test(prevText)) flush();
-      buf.push(w);
-    }
-    flush();
-    return cues;
+    return text;
   }
 
   function parseCaptions(json) {
-    const words = flattenWords(json);
-    if (!words.length) return [];
-    const lines = wordsToLines(words);
-    return lines.length ? lines : words.map((w) => ({ start: w.start, end: w.end, text: w.text.trim() })).filter((c) => c.text);
+    const cues = [];
+    const windows = new Map();
+    for (const ev of json.events || []) {
+      const start = Number(ev.tStartMs);
+      if (ev.tStartMs == null || !Number.isFinite(start) || start < 0 || !ev.segs?.length) continue;
+      const duration = Number(ev.dDurationMs);
+      const windowId = ev.wWinId ?? null;
+      const prior = windows.get(windowId);
+      const append = ev.aAppend === 1 && prior && start <= (prior.end ?? start);
+      const segments = append ? [{utf8: prior.text}, ...ev.segs] : ev.segs;
+      const text = joinTimedSegments(segments).replace(/\s+/g, " ").trim();
+      if (!text || (append && text === prior.text)) continue;
+      const end = Number.isFinite(duration) && duration > 0 ? start + duration : append ? prior.end : null;
+      if (append && prior.start === start) {
+        Object.assign(prior, {text, end});
+        continue;
+      }
+      if (append) prior.end = start;
+      const cue = { start, end, text };
+      cues.push(cue);
+      windows.set(windowId, cue);
+    }
+    cues.sort((a, b) => a.start - b.start);
+    return cues.map((cue, i) => ({...cue, end: cue.end ?? (cues[i + 1]?.start > cue.start ? cues[i + 1].start : cue.start + 800)}));
   }
 
   function decodeEntities(s) {
@@ -779,7 +775,7 @@
       const attrs = m[1];
       const start = parseFloat((attrs.match(/\bstart="([^"]+)"/) || [])[1] || "0") * 1000;
       const dur = parseFloat((attrs.match(/\bdur="([^"]+)"/) || [])[1] || "2") * 1000;
-      const text = decodeEntities(m[2].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+      const text = decodeEntities(m[2].replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
       if (text) cues.push({ start, end: start + dur, text });
     }
     if (cues.length) return cues;
@@ -792,7 +788,10 @@
       const dMatch = attrs.match(/\bd="(\d+)"/);
       const start = tMatch ? parseInt(tMatch[1], 10) : 0;
       const dur = dMatch ? parseInt(dMatch[1], 10) : 2000;
-      const text = decodeEntities(m[2].replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+      const parts = m[2].replace(/<br\s*\/?>/gi, " ").matchAll(/<s\b([^>]*)>([\s\S]*?)<\/s>|([^<]+)|<[^>]*>/gi);
+      const segments = Array.from(parts, s => ({utf8: decodeEntities((s[2] ?? s[3] ?? "").replace(/<[^>]+>/g, "")),
+        tOffsetMs: s[1]?.match(/\bt="(\d+)"/)?.[1]}));
+      const text = joinTimedSegments(segments).replace(/\s+/g, " ").trim();
       if (text) cues.push({ start, end: start + dur, text });
     }
     return cues;
@@ -1069,6 +1068,7 @@
       checkResourceTimingForTimedtext();
     }
 
+    if (!STATE.liveMode && STATE.cues?.length) return;
     // 1. Check wire sniffer cache even in liveMode to upgrade live -> structured
     const session = videoSession();
     if (!sessionIsCurrent(session) || !nativeVideoMatchesPage()) return;
@@ -1076,7 +1076,7 @@
     const curBody = capturedBody || STATE.capturedBody || window.__kiki_capturedBody;
     const curVidCaptured = capturedVideoId || STATE.capturedVideoId;
     if (curBody && curBody.trim().length > 20) {
-      if (curVidCaptured === curVid) {
+      if (curVidCaptured === curVid && wireMatchesTrack(capturedLastUrl || STATE.capturedLastUrl)) {
         const cues = parseAny(curBody);
         if (cues && cues.length >= 5) {
           if (STATE.liveMode || !STATE.cues || STATE.cues.length < 5) {
@@ -1086,9 +1086,6 @@
         }
       }
     }
-
-    // 2. If structured cues already loaded and active, never run live mode!
-    if (!STATE.liveMode && STATE.cues && STATE.cues.length >= 5) return;
 
     // 3. Check if video.textTracks has loaded genuine cues
     const trackCues = extractCuesFromVideo();
@@ -1116,7 +1113,7 @@
     // 5. Check if resource timing captured a working player URL
     if (typeof checkResourceTimingForTimedtext === "function") {
       const foundUrl = checkResourceTimingForTimedtext();
-      if (foundUrl && (!lastSelfHealFetchTime || Date.now() - lastSelfHealFetchTime > 3000)) {
+      if (foundUrl && wireMatchesTrack(foundUrl) && (!lastSelfHealFetchTime || Date.now() - lastSelfHealFetchTime > 3000)) {
         lastSelfHealFetchTime = Date.now();
         fetchExact(foundUrl, 2000).then((raw) => {
           const cues = parseAny(raw);
@@ -1178,7 +1175,8 @@
       if (!STATE.cues || !STATE.cues.length) {
         lastFailedVideoId = "";
         ensureCaptionsActive(STATE.activeTrack);
-        setTimeout(() => loadForVideo(true), 250);
+        const session = videoSession();
+        setTimeout(() => { if (sessionIsCurrent(session) && !STATE.cues?.length) loadForVideo(); }, 250);
       }
     });
 
@@ -1405,6 +1403,7 @@
 
   let transcriptFetchInProgress = false;
   let lastTranscriptAttemptTime = 0;
+  let lastTranscriptProbeTime = 0;
 
   function cleanupLeakedTranscriptPopups() {
     try {
@@ -1434,9 +1433,21 @@
     } catch {}
   }
 
-  function closeTranscriptPanelSilently() {
+  function transcriptPanel() {
+    // The consolidated Chapters/Transcript panel has no target-id. A hidden,
+    // empty legacy panel can coexist with it, so locate actual rows first.
+    const scope = document.querySelector('ytd-watch-flexy:not([hidden])') || document;
+    return scope.querySelector('transcript-segment-view-model')?.closest('ytd-engagement-panel-section-list-renderer') ||
+      scope.querySelector('[target-id="engagement-panel-searchable-transcript"]');
+  }
+
+  function transcriptButton() {
+    const scope = document.querySelector('ytd-watch-flexy:not([hidden])') || document;
+    return scope.querySelector('ytd-video-description-transcript-section-renderer button');
+  }
+
+  function closeTranscriptPanelSilently(panel) {
     try {
-      const panel = document.querySelector('[target-id="engagement-panel-searchable-transcript"]');
       if (panel) {
         // Specifically find the visibility / close button of the engagement panel.
         // NEVER select generic yt-icon-button button as that clicks the 3-dots "More actions" menu button and spawns "Toggle timestamps"!
@@ -1454,106 +1465,112 @@
     cleanupLeakedTranscriptPopups();
   }
 
+  function extractTranscriptPanel(panel, videoId) {
+    const readData = el => el.data || (typeof playerApi === "function" && playerApi("transcript", null, el));
+    const rows = [];
+    for (const section of panel.querySelectorAll("yt-item-section-renderer")) {
+      for (const entry of readData(section)?.contents || []) {
+        const item = entry.macroMarkersPanelItemViewModel;
+        const endpoint = item?.onTap?.innertubeCommand?.watchEndpoint;
+        const segment = item?.item?.timelineItemViewModel?.contentItems?.find(x => x.transcriptSegmentViewModel)?.transcriptSegmentViewModel;
+        if (!segment || !endpoint) continue;
+        if (endpoint.videoId !== videoId) return { cues: [], owned: false };
+        const timestamp = segment.timestamp;
+        const start = endpoint.startTimeSeconds == null ? (typeof timestamp === "string" ? vttTime(timestamp) : NaN)
+          : Number(endpoint.startTimeSeconds) * 1000;
+        rows.push({ start, text: segment.simpleText || "" });
+      }
+    }
+    if (rows.length) return { cues: transcriptTimeline(rows), owned: true };
+
+    const legacy = readData(panel)?.content?.transcriptRenderer?.content?.transcriptSearchPanelRenderer
+      ?.body?.transcriptSegmentListRenderer?.initialSegments || [];
+    const fromLegacy = r => ({
+      start: r?.startMs == null ? NaN : Number(r.startMs),
+      end: Number(r?.endMs),
+      text: (r?.snippet?.runs || []).map(x => x.text).join("")
+    });
+    for (const entry of legacy) {
+      if (entry.transcriptSegmentRenderer) rows.push(fromLegacy(entry.transcriptSegmentRenderer));
+    }
+    if (!rows.length) {
+      for (const el of panel.querySelectorAll("ytd-transcript-segment-renderer, transcript-segment-view-model")) {
+        const row = fromLegacy(readData(el));
+        const timestamp = el.querySelector(".segment-timestamp, .ytwTranscriptSegmentViewModelTimestamp")?.textContent?.trim();
+        row.text ||= el.querySelector(".segment-text, [role='text']")?.textContent || "";
+        if (!Number.isFinite(row.start) && timestamp && /^\d+(?::\d{2}){1,2}$/.test(timestamp)) row.start = vttTime(timestamp);
+        rows.push(row);
+      }
+    }
+    return { cues: transcriptTimeline(rows), owned: false };
+  }
+
+  function transcriptTimeline(rows) {
+    const valid = rows.filter(row => Number.isFinite(row.start) && row.start >= 0)
+      .sort((a, b) => a.start - b.start);
+    // The modern panel publishes a start but no end: stay on the whole
+    // transcript segment until the next start, without splitting long text.
+    const duration = videoEl()?.duration * 1000;
+    return valid.map((row, i) => {
+      const next = valid[i + 1]?.start;
+      const fallbackEnd = next ?? (duration > row.start ? duration : row.start + 3000);
+      return { start: row.start, end: row.end > row.start ? Math.min(row.end, next ?? Infinity) : fallbackEnd,
+        text: row.text.replace(/\s+/g, " ").trim() };
+    }).filter(cue => cue.text); // A blank transcript row ends the previous cue.
+  }
+
   async function tryLoadTranscriptPanel(vid, track = null) {
-    if (!vid || vid !== currentVideoId() || transcriptFetchInProgress || isLookupOrCardOpen()) return false;
+    if (!vid || vid !== currentVideoId() || customCaptionSource || transcriptFetchInProgress || isLookupOrCardOpen() || !nativeVideoMatchesPage()) return false;
     const session = videoSession();
-    if (STATE.cues && STATE.cues.length >= 5 && !STATE.liveMode) return true;
+    if (STATE.captionSource === "transcript" && !STATE.liveMode && STATE.cues?.length) return true;
     if (Date.now() - lastTranscriptAttemptTime < 3000) return false;
     lastTranscriptAttemptTime = Date.now();
     transcriptFetchInProgress = true;
 
+    const extract = () => {
+      const panel = transcriptPanel();
+      return panel ? extractTranscriptPanel(panel, vid) : {cues: [], owned: false};
+    };
+    const expanded = 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED';
+    let openedByKiki = false;
+    const close = () => {
+      const panel = transcriptPanel();
+      if (openedByKiki && sessionIsCurrent(session) && panel?.getAttribute('visibility') === expanded) closeTranscriptPanelSilently(panel);
+    };
+    const apply = cues => {
+      transcriptPanelVideoId = vid;
+      close();
+      return applyLoadedCues(cues, "transcript", track || STATE.activeTrack, session);
+    };
     try {
-      function extractFromPanel() {
-        const p = document.querySelector('[target-id="engagement-panel-searchable-transcript"]');
-        if (!p) return null;
-        try {
-          const list = (p.data || (typeof playerApi === "function" && playerApi("transcript", null, p)))?.content?.transcriptRenderer?.content?.transcriptSearchPanelRenderer?.body?.transcriptSegmentListRenderer;
-          const rawSegs = list?.initialSegments;
-          if (rawSegs && rawSegs.length >= 5) {
-            const parsed = rawSegs.map(s => {
-              const r = s.transcriptSegmentRenderer;
-              if (!r) return null;
-              const start = parseInt(r.startMs || "0", 10);
-              let end = parseInt(r.endMs || "0", 10);
-              if (!end || end <= start) end = start + 3000;
-              const text = (r.snippet?.runs || []).map(x => x.text).join("") || "";
-              return { start, end, text };
-            }).filter(c => c && c.text);
-            if (parsed.length >= 5) return parsed;
+      // Modern rows carry the video ID; legacy DOM needs a new payload.
+      const initial = extract();
+      const fingerprint = list => JSON.stringify(list.map(c => [c.start, c.text]));
+      initialTranscriptRows ??= fingerprint(initial.cues);
+      const isCurrent = found => found.cues.length &&
+        (found.owned || transcriptPanelVideoId === vid || fingerprint(found.cues) !== initialTranscriptRows);
+      if (isCurrent(initial)) return apply(initial.cues);
+
+      for (let i = 0; i < 25; i++) {
+        if (requestedTranscriptFor !== vid) {
+          const btn = transcriptButton();
+          if (btn && !document.querySelector(`ytd-engagement-panel-section-list-renderer[visibility="${expanded}"]`)) {
+            requestedTranscriptFor = vid;
+            openedByKiki = true;
+            btn.click();
           }
-        } catch {}
-
-        try {
-          const domSegs = p.querySelectorAll("ytd-transcript-segment-renderer");
-          if (domSegs && domSegs.length >= 5) {
-            const parsed = Array.from(domSegs).map(s => {
-              let start = 0, end = 0, text = "";
-              const data = s.data || (typeof playerApi === "function" && playerApi("transcript", null, s));
-              if (data) {
-                start = parseInt(data.startMs || "0", 10);
-                end = parseInt(data.endMs || "0", 10);
-                if (data.snippet?.runs) text = data.snippet.runs.map(x => x.text).join("");
-              }
-              if (!text) {
-                const textEl = s.querySelector(".segment-text, yt-formatted-string");
-                text = textEl ? textEl.innerText.trim() : "";
-              }
-              if (!end || end <= start) end = start + 3000;
-              return { start, end, text };
-            }).filter(c => c && c.text);
-            if (parsed.length >= 5) return parsed;
-          }
-        } catch {}
-        return null;
-      }
-
-      // Reused panel text is not proof of ownership after an SPA transition.
-      let cues = extractFromPanel();
-      const fingerprint = list => JSON.stringify((list || []).map(c => [c.start, c.text]));
-      const previousFingerprint = fingerprint(cues);
-      if (transcriptPanelVideoId === vid && cues && cues.length >= 5) {
-        closeTranscriptPanelSilently();
-        applyLoadedCues(cues, "transcript", track || STATE.activeTrack, session);
-        return true;
-      }
-
-      // Trigger the panel to open and load data
-      const p = document.querySelector('[target-id="engagement-panel-searchable-transcript"]');
-      if (p) {
-        p.setAttribute("visibility", "ENGAGEMENT_PANEL_VISIBILITY_EXPANDED");
-        p.removeAttribute("hidden");
-      }
-
-      // Also trigger transcript button if present (strictly avoid internal buttons of the engagement panel)
-      const allBtns = Array.from(document.querySelectorAll("ytd-video-description-transcript-section-renderer button, #description button, ytd-structured-description-content-renderer button, ytd-button-renderer button, button"));
-      const transcriptBtn = allBtns.find(b => {
-        if (b.closest('[target-id="engagement-panel-searchable-transcript"]')) return false;
-        const txt = (b.innerText || b.getAttribute("aria-label") || "").toLowerCase();
-        if (txt.includes("close") || txt.includes("关闭") || txt.includes("閉じる") || txt.includes("action") || txt.includes("toggle")) return false;
-        return txt.includes("transcript") || txt.includes("字幕文稿") || txt.includes("文字起こし");
-      });
-      if (transcriptBtn) {
-        try { (transcriptBtn.querySelector("button") || transcriptBtn).click(); } catch {}
-      }
-
-      // Poll for data to arrive (up to 2.4s)
-      for (let i = 0; i < 15; i++) {
-        await sleep(160);
-        if (!sessionIsCurrent(session)) return false;
-        cues = extractFromPanel();
-        if (cues && cues.length >= 5 && fingerprint(cues) !== previousFingerprint) {
-          transcriptPanelVideoId = vid;
-          closeTranscriptPanelSilently();
-          applyLoadedCues(cues, "transcript", track || STATE.activeTrack, session);
-          return true;
         }
+        await sleep(160);
+        if (!sessionIsCurrent(session) || !nativeVideoMatchesPage()) return false;
+        const found = extract();
+        if (isCurrent(found)) return apply(found.cues);
       }
 
-      if (sessionIsCurrent(session)) closeTranscriptPanelSilently();
+      close();
       return false;
     } catch (err) {
       console.warn("[Kiki transcript panel error]", err);
-      if (sessionIsCurrent(session)) closeTranscriptPanelSilently();
+      close();
       return false;
     } finally {
       if (sessionIsCurrent(session)) {
@@ -1564,11 +1581,13 @@
   }
 
   function applyLoadedCues(cues, source, track = null, session = videoSession()) {
-    if (!sessionIsCurrent(session)) return;
-    if (!cues || cues.length < 5) return;
+    if (!sessionIsCurrent(session) || !cues?.length) return false;
+    if (STATE.captionSource === "transcript" && source !== "transcript") return false;
+    if (cues.length < 5 && source !== "transcript" && source !== "official") return false;
     if (cues.length <= 8 && cues.some((c) => isDummyCueText(c.text))) {
       return;
     }
+    STATE.captionSource = source;
     STATE.cues = cues;
     STATE.liveCues = [];
     STATE.idx = -1;
@@ -1583,7 +1602,7 @@
     }
     renderCue(-1);
     const v = videoEl();
-    if (v && !v.paused && typeof findIndex === "function") {
+    if (v && typeof findIndex === "function") {
       const curMs = v.currentTime * 1000;
       const i = findIndex(curMs);
       if (i >= 0) {
@@ -1595,12 +1614,25 @@
     suppressNativeCaptions();
     updateHud();
     const trackLabel = track?.name?.simpleText || source;
-    toast(`Captions: ${cues.length} lines (${trackLabel})`);
+    toast(`Captions: ${cues.length} lines (${source === "transcript" ? "Transcript" : trackLabel})`);
+    return true;
   }
 
   async function selectSubtitleTrack(track) {
     if (!track) return;
+    videoGeneration++;
+    transcriptFetchInProgress = false;
+    transcriptPanelVideoId = "";
+    initialTranscriptRows = null;
+    lastTranscriptAttemptTime = 0;
+    const defaultTrack = pickBestTrack(STATE.tracks);
+    customCaptionSource = Boolean(defaultTrack && defaultTrack !== track &&
+      (!defaultTrack.baseUrl || defaultTrack.baseUrl !== track.baseUrl));
+    loadingTracks = false;
+    STATE.loadingTracks = false;
     const session = videoSession();
+    STATE.captionSource = "";
+    STATE.cues = [];
     STATE.activeTrack = track;
     const trackLabel = track.name?.simpleText || track.languageCode;
     updateHud(`CC: ${trackLabel} ▾`);
@@ -1610,7 +1642,7 @@
     if (track.baseUrl) {
       let raw = await fetchExact(track.baseUrl, 2500);
       let cues = parseAny(raw);
-      if (!cues || cues.length < 5) {
+      if (!cues.length || (track.kind === "asr" && cues.length < 5)) {
         if (!track.baseUrl.includes("&sig=") && !track.baseUrl.includes("?sig=")) {
           const jsonUrl = track.baseUrl.includes("fmt=")
             ? track.baseUrl.replace(/fmt=[^&]+/, "fmt=json3")
@@ -1619,8 +1651,10 @@
           cues = parseAny(raw);
         }
       }
-      if (cues && cues.length >= 5) {
+      if (!sessionIsCurrent(session)) return;
+      if (cues?.length && (track.kind !== "asr" || cues.length >= 5)) {
         applyLoadedCues(cues, track.kind === "asr" ? "auto" : "official", track, session);
+        if (track.kind !== "asr") void tryLoadTranscriptPanel(session.id, track);
         return;
       }
     }
@@ -1661,6 +1695,11 @@
   window.selectSubtitleTrack = selectSubtitleTrack;
 
   function switchToLiveSubtitles() {
+    videoGeneration++;
+    loadingTracks = STATE.loadingTracks = false;
+    transcriptFetchInProgress = false;
+    customCaptionSource = true;
+    STATE.captionSource = "";
     STATE.cues = [];
     STATE.liveCues = [];
     STATE.liveFallbackAllowed = true;
@@ -1693,6 +1732,7 @@
     STATE.loadingTracks = true;
     STATE.liveFallbackAllowed = true;
     if (force) {
+      STATE.captionSource = "";
       STATE.cues = [];
       if (!STATE.liveMode && (!STATE.liveCues || !STATE.liveCues.length)) {
         STATE.liveCues = [];
@@ -1714,11 +1754,10 @@
       // 1. Wire sniffer cache / early captured body
       const cBody = capturedBody || STATE.capturedBody || window.__kiki_capturedBody;
       const cVid = capturedVideoId || STATE.capturedVideoId;
-      if (cBody && cVid === vid && cBody.trim().length > 20) {
+      if (cBody && cVid === vid && cBody.trim().length > 20 && wireMatchesTrack(capturedLastUrl || STATE.capturedLastUrl)) {
         const cues = parseAny(cBody);
         if (cues && cues.length >= 5) {
           applyLoadedCues(cues, "wire-cache", STATE.activeTrack, session);
-          return;
         }
       }
 
@@ -1772,6 +1811,7 @@
           STATE.activeTrack = sorted[0];
         }
         bestTrack = STATE.activeTrack;
+        if (bestTrack.kind !== "asr") void tryLoadTranscriptPanel(vid, bestTrack);
 
         // 5. Early activation: trigger YouTube player captions module & XHR right now!
         ensureCaptionsActive(bestTrack);
@@ -1780,7 +1820,7 @@
         if (bestTrack && bestTrack.baseUrl) {
           let raw = await fetchExact(bestTrack.baseUrl, 1200);
           let cues = parseAny(raw);
-          if (!cues || cues.length < 5) {
+          if (!cues.length || (bestTrack.kind === "asr" && cues.length < 5)) {
             if (!isUrlSigned(bestTrack.baseUrl)) {
               const jsonUrl = bestTrack.baseUrl.includes("fmt=")
                 ? bestTrack.baseUrl.replace(/fmt=[^&]+/, "fmt=json3")
@@ -1789,12 +1829,12 @@
               cues = parseAny(raw);
             }
           }
-          if ((!cues || cues.length < 5) && !isUrlSigned(bestTrack.baseUrl)) {
+          if ((!cues.length || (bestTrack.kind === "asr" && cues.length < 5)) && !isUrlSigned(bestTrack.baseUrl)) {
             const cleanUrl = bestTrack.baseUrl.replace(/[?&]exp=xpe/, "").replace(/\?&/, "?");
             raw = await fetchExact(cleanUrl, 1200);
             cues = parseAny(raw);
           }
-          if (cues && cues.length >= 5) {
+          if (cues?.length && (bestTrack.kind !== "asr" || cues.length >= 5)) {
             applyLoadedCues(cues, bestTrack.kind === "asr" ? "auto" : "official", bestTrack, session);
             return;
           }
@@ -1803,10 +1843,11 @@
         ensureCaptionsActive(null);
       }
 
-      if (!sessionIsCurrent(session)) return;
+      if (!sessionIsCurrent(session) || STATE.captionSource === "transcript") return;
+      if (STATE.cues?.length && bestTrack?.kind === "asr") return;
       // 6. Check if capturedLastUrl from resource timing / sniffer can be fetched directly
       const curLastUrl = capturedLastUrl || STATE.capturedLastUrl;
-      if (curLastUrl && curLastUrl.includes(MARK) && new URL(curLastUrl, location.href).searchParams.get("v") === vid) {
+      if (curLastUrl && curLastUrl.includes(MARK) && new URL(curLastUrl, location.href).searchParams.get("v") === vid && wireMatchesTrack(curLastUrl)) {
         let raw = await fetchExact(curLastUrl, 1500);
         let cues = parseAny(raw);
         if (cues && cues.length >= 5) {
@@ -1823,7 +1864,8 @@
         return;
       }
 
-      // 8. Always enable live captioning fallback immediately — zero freeze, zero waiting!
+      if (!sessionIsCurrent(session) || STATE.cues?.length) return;
+      // 8. Only use live text until structured captions become available.
       STATE.liveFallbackAllowed = true;
       STATE.liveMode = true;
       const liveText = getLiveCaptionText();
@@ -1897,9 +1939,14 @@
       }
     }
     videoGeneration++;
+    customCaptionSource = false;
+    STATE.captionSource = "";
     loadingTracks = false;
     STATE.loadingTracks = false;
     transcriptPanelVideoId = "";
+    requestedTranscriptFor = "";
+    initialTranscriptRows = null;
+    lastTranscriptAttemptTime = 0;
     transcriptFetchInProgress = false;
     capturedBody = capturedLastUrl = capturedVideoId = "";
     STATE.capturedBody = STATE.capturedLastUrl = STATE.capturedVideoId = "";
@@ -1982,6 +2029,15 @@
         }
       }
 
+      // A user-opened official transcript can upgrade timedtext without
+      // interfering with the panel or with explicit alternate track choices.
+      if (STATE.videoId && STATE.captionSource !== "transcript" && STATE.activeTrack?.kind !== "asr" && !customCaptionSource &&
+          !transcriptFetchInProgress && Date.now() - Math.max(lastTranscriptProbeTime, lastTranscriptAttemptTime) > 5000) {
+        lastTranscriptProbeTime = Date.now();
+        if (document.querySelector('transcript-segment-view-model, ytd-transcript-segment-renderer') ||
+            (requestedTranscriptFor !== STATE.videoId && transcriptButton())) void tryLoadTranscriptPanel(STATE.videoId, STATE.activeTrack);
+      }
+
       // Self-heal: if in liveMode and without structured cues, periodically try transcript panel
       if (STATE.liveMode && (!STATE.cues || !STATE.cues.length) && STATE.videoId) {
         if (!loadingTracks && !STATE.loadingTracks && Date.now() - lastTranscriptAttemptTime > 5000) {
@@ -1998,7 +2054,7 @@
         }
       }
 
-      if (!STATE.liveMode && STATE.cues && STATE.cues.length >= 5) {
+      if (!STATE.liveMode && STATE.cues?.length) {
         suppressNativeCaptions();
         const curMs = v.currentTime * 1000;
         const i = findIndex(curMs);

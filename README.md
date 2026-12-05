@@ -2,7 +2,7 @@
 
 > *Touch & Mouse YouTube Immersion with Yomitan Dictionary Lookup, Translucent Liquid Glass Subtitles, AI Contextual Engine & Global Settings.*
 
-![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.1.2-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.1.2-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
+![Platform](https://img.shields.io/badge/platform-Safari%20%7C%20Chromium%20%7C%20Firefox-blue.svg) ![Release](https://img.shields.io/badge/engine-v2.1.3-emerald.svg) ![Loader](https://img.shields.io/badge/loader-v2.1.3-purple.svg) ![Architecture](https://img.shields.io/badge/architecture-Isolated%20Loader-purple.svg) ![License](https://img.shields.io/badge/license-GPL--3.0-blue.svg)
 
 ---
 
@@ -40,6 +40,8 @@ On **one device, in one browser profile, with the same manager and installed scr
 3. Switch to the **📖 Dictionaries** tab.
 4. Drag and drop or browse to import your Yomitan `.zip` dictionary archives (e.g., *JMdict*, *Kenkyusha*, *OALD*, *Cambridge*, *Daijirin*, etc.).
 5. The dictionaries are parsed and stored locally in browser offline storage (IndexedDB) with zero external network requests during lookup.
+
+With an official subtitle track, Kiki uses the YouTube Transcript’s own segments and timestamps when available. Long segments wrap onscreen rather than being split into shorter cues. If the transcript is unavailable, Kiki falls back to the track’s timed captions or live subtitles.
 
 ### 2. Universal Web Reading Setup (LingQ, News, Articles)
 - Kiki Immersion is primarily crafted for **YouTube video immersion**, but also provides full **Universal Web Word Lookup** across all websites.

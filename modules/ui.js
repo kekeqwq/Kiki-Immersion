@@ -2053,8 +2053,15 @@
   function findIndex(ms) {
     const cues = STATE.cues;
     if (!cues || !cues.length) return -1;
-    for (let i = 0; i < cues.length; i++) {
-      if (ms >= cues[i].start && ms < cues[i].end) return i;
+    // Live/ASR events sometimes overlap; prefer the newer native event.
+    let lo = 0, hi = cues.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (cues[mid].start <= ms) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = lo - 1; i >= 0; i--) {
+      if (ms < cues[i].end) return i;
     }
     return -1;
   }

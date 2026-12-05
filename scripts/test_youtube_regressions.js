@@ -32,7 +32,7 @@ const context = vm.createContext({
   capturedBody: 'old body', capturedLastUrl: 'old url', capturedVideoId: 'A', lastPoToken: '',
   lastObservedText: '', liveToastShown: true, lastFailedVideoId: 'A', lastLoadAttemptTime: 123,
   loadingTracks: false, transcriptFetchInProgress: false,
-  lastThemeSyncTime: 0, lastLeakedPopupCleanupTime: Date.now(), lastTranscriptAttemptTime: Date.now(),
+  lastThemeSyncTime: 0, lastLeakedPopupCleanupTime: Date.now(), lastTranscriptAttemptTime: Date.now(), lastTranscriptProbeTime: 0,
   updateHud() {}, renderCue() {}, suppressNativeCaptions() {}, toast() {},
   closeLookup(resume) { context.closeResume = resume; state.pausedForLookup = false; },
   waitForPlayer: async () => {}, ensureHud() {}, ensureRoot() {}, ensureCaptionObserver() {},
@@ -46,7 +46,7 @@ const context = vm.createContext({
 });
 const top = yt.slice(yt.indexOf('  let videoGeneration'), yt.indexOf('  function currentVideoId'));
 vm.runInContext(top, context);
-for (const name of ['noteTimedtextUrl', 'applyLoadedCues', 'onCapturedWireBody', 'getLiveCaptionText', 'extractCuesFromVideo', 'tryLoadTranscriptPanel', 'onNavigate', 'tick']) vm.runInContext(fn(yt, name), context);
+for (const name of ['noteTimedtextUrl', 'wireMatchesTrack', 'transcriptPanel', 'transcriptButton', 'extractTranscriptPanel', 'transcriptTimeline', 'vttTime', 'applyLoadedCues', 'onCapturedWireBody', 'getLiveCaptionText', 'extractCuesFromVideo', 'tryLoadTranscriptPanel', 'onNavigate', 'tick']) vm.runInContext(fn(yt, name), context);
 for (const name of ['playVideoSync', 'pauseVideoSync', 'togglePause']) vm.runInContext(fn(ui, name), context);
 vm.runInContext(yt.slice(yt.indexOf('  // Keyboard Shortcuts'), yt.indexOf('  // SPA Navigation Observers')), context);
 function dispatch(type, extras = {}) {
@@ -127,11 +127,9 @@ function dispatch(type, extras = {}) {
   check(await context.tryLoadTranscriptPanel('B') === false && state.cues.length === 0,
     'A reused transcript panel with unchanged previous-video text is rejected');
   context.lastTranscriptAttemptTime = 0;
-  context.sleep = async () => {
-    panel.data.content.transcriptRenderer.content.transcriptSearchPanelRenderer.body.transcriptSegmentListRenderer.initialSegments = segments('NEW B ');
-  };
+  panel.data.content.transcriptRenderer.content.transcriptSearchPanelRenderer.body.transcriptSegmentListRenderer.initialSegments = segments('NEW B ');
   check(await context.tryLoadTranscriptPanel('B') === true && state.cues[0].text === 'NEW B 0',
-    'A fresh current-video transcript response is accepted');
+    'A fresh legacy transcript arriving after the polling deadline is accepted');
   context.document.querySelector = () => null;
 
   // An actual pending loader may finish after the next navigation.
@@ -174,5 +172,52 @@ function dispatch(type, extras = {}) {
   state.capturedBody = '';
   context.handleCapturedWire('old response body long enough', 'https://www.youtube.com/api/timedtext?v=A');
   check(state.capturedBody === '', 'Core sniffer rejects old responses before mutating shared state');
+  const parser = vm.createContext({STATE: {cues: []}});
+  for (const name of ['joinTimedSegments', 'parseCaptions', 'decodeEntities', 'parseSrv']) vm.runInContext(fn(yt, name), parser);
+  vm.runInContext(fn(ui, 'findIndex'), parser);
+  const full = "We're going to start to organize our code and see how we can make it neat, readable, and modular.";
+  const authored = parser.parseCaptions({events: [
+    {tStartMs: 231125, dDurationMs: 3000, segs: [{utf8: 'Obviously,', tOffsetMs: 0}, {utf8: "to get that, we're ", tOffsetMs: 150},
+      {utf8: 'going', tOffsetMs: 500, pPenId: 0}, {utf8: 'to', tOffsetMs: 640, pPenId: 0}, {utf8: ' learn the Python programming language.'}]},
+    {tStartMs: 244000, dDurationMs: 7200, segs: full.split(' ').map((utf8, i) => ({utf8, tOffsetMs: i * 200}))}
+  ]});
+  check(authored[0].text === "Obviously, to get that, we're going to learn the Python programming language.", 'JSON3 joins timed Latin words with missing spaces');
+  check(authored.length === 2 && authored[1].text === full && authored[1].start === 244000 && authored[1].end === 251200, 'Long official caption preserves its full text and authored duration');
+  check(parser.joinTimedSegments([{utf8: 'Py', tOffsetMs: 0}, {utf8: 'thon', tOffsetMs: 0}, {utf8: 'は', tOffsetMs: 1}, {utf8: '日本語', tOffsetMs: 2}]) === 'Pythonは日本語', 'Explicitly same-time fragments and Japanese text do not gain spaces');
+  check(parser.parseSrv('<p t="244000" d="7300"><s t="0">going</s><s t="100">to</s></p>')[0].text === 'going to', 'Segmented timedtext XML preserves word boundaries');
+  check(parser.parseSrv('<p t="0">going<s t="100">to</s><br/>learn</p>')[0].text === 'going to learn', 'Unwrapped XML text, timed words and line breaks retain spacing');
+  const rolling = parser.parseCaptions({events: [
+    {tStartMs: 0, dDurationMs: 3000, wWinId: 1, segs: [{utf8: 'first'}]},
+    {tStartMs: 500, dDurationMs: 1500, wWinId: 2, segs: [{utf8: 'other'}]},
+    {tStartMs: 1000, wWinId: 1, aAppend: 1, segs: [{utf8: 'window'}]}]});
+  parser.STATE.cues = rolling;
+  check(rolling[2].text === 'first window' && rolling[0].end === 1000 && parser.findIndex(1500) === 2, 'Rolling updates use the matching window and display the newer overlapping cue');
+  parser.STATE.cues = authored;
+  check(parser.findIndex(250999) === 1 && parser.findIndex(251200) === -1, 'Subtitle stays visible through its end and clears at the boundary');
+  const modern = text => ({macroMarkersPanelItemViewModel: {
+    onTap: {innertubeCommand: {watchEndpoint: {videoId: 'B', startTimeSeconds: text === full ? 244 : 251}}},
+    item: {timelineItemViewModel: {contentItems: [{transcriptSegmentViewModel: {simpleText: text}}]}}
+  }});
+  const modernPanel = {querySelectorAll: () => [{data: {contents: [modern(full), modern('And then.')]}}]};
+  const rowNode = {closest: () => modernPanel};
+  context.document.querySelector = sel => sel === 'transcript-segment-view-model' ? rowNode : sel.includes('engagement-panel') ? panel : null;
+  check(context.transcriptPanel() === modernPanel, 'Mounted consolidated Transcript wins over an empty legacy panel');
+  state.videoId = 'B'; nativeId = 'B'; state.captionSource = 'official';
+  context.lastTranscriptAttemptTime = 0;
+  check(await context.tryLoadTranscriptPanel('B') && state.captionSource === 'transcript' && state.cues[0].text === full && state.cues[0].end === 251000, 'Modern Transcript upgrades already loaded timedtext and uses the next segment boundary');
+  check(!context.applyLoadedCues(authored, 'official') && state.cues[0].text === full, 'Late timedtext cannot overwrite authoritative transcript');
+  check(!context.extractTranscriptPanel(modernPanel, 'C').cues.length, 'Modern Transcript data for another video is rejected');
+  const silence = context.transcriptTimeline([{start: 0, text: 'spoken'}, {start: 4000, text: ''}, {start: 10000, end: 11000, text: 'next'}]);
+  check(silence.length === 2 && silence[0].end === 4000 && silence[1].end === 11000, 'Blank transcript rows end speech; explicit end times retain silence');
+  const closed = []; let clicks = 0, mounted = false;
+  modernPanel.getAttribute = () => 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED';
+  context.closeTranscriptPanelSilently = p => closed.push(p);
+  context.document.querySelector = sel => sel === 'transcript-segment-view-model' && mounted ? rowNode : sel.includes('transcript-section-renderer button') ? {click: () => {clicks++; mounted = true;}} : null;
+  state.captionSource = 'official'; context.lastTranscriptAttemptTime = 0;
+  check(await context.tryLoadTranscriptPanel('B') && clicks === 1 && closed.length === 1 && closed[0] === modernPanel, 'Description button opens data in consolidated panel; close only that panel');
+  state.captionSource = 'official'; context.lastTranscriptAttemptTime = 0;
+  check(await context.tryLoadTranscriptPanel('B') && clicks === 1 && closed.length === 1, 'Reading an already open transcript leaves it open');
+  state.captionSource = 'official'; vm.runInContext('customCaptionSource = true', context); context.lastTranscriptAttemptTime = 0;
+  check(!await context.tryLoadTranscriptPanel('B') && state.captionSource === 'official', 'Default-language transcript cannot replace an explicit alternate track');
   console.log(`${checks} YouTube regression checks passed.`);
 })().catch(error => { console.error(error); process.exitCode = 1; });

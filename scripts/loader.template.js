@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kiki Immersion
 // @namespace    https://github.com/kekeqwq/Kiki-Immersion
-// @version      2.1.2
+// @version      2.1.3
 // @description  Subtitle immersion and dictionary lookup with global AI settings.
 // @author       keke
 // @match        *://*/*
@@ -21,7 +21,7 @@
   'use strict';
   if (window !== window.top) return;
   // __KIKI_ENGINE__
-  window.__kiki_loader_version = '2.1.2';
+  window.__kiki_loader_version = '2.1.3';
 
   // Userscripts uses the async API; other managers may expose either spelling.
   // Pick a complete pair from one API. Never fall back to page localStorage,
